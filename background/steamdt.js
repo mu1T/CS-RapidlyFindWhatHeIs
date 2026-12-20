@@ -282,6 +282,100 @@ const _steamdtSinglesQueue = { names: [], enrolled: {}, running: false };
 const steamdtSinglesFailCount = {};
 
 let _steamdtCacheEpoch = 0;
+const STEAMDT_QUEUE_SESSION_KEY = 'sps_steamdt_singles_queue';
+const STEAMDT_QUEUE_MAX = 300;
+const STEAMDT_QUEUE_ALARM = 'sps_steamdt_singles_resume';
+
+function steamdtPersistSinglesState() {
+    try {
+        const q = _steamdtSinglesQueue;
+        const sess = (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.session) ? chrome.storage.session : null;
+        const hasAlarms = (typeof chrome !== 'undefined' && chrome.alarms);
+        if (q.names.length > 0) {
+            if (sess && typeof sess.set === 'function') {
+                sess.set({
+                    [STEAMDT_QUEUE_SESSION_KEY]: {
+                        names: q.names.slice(0, STEAMDT_QUEUE_MAX),
+                        cooldownUntil: _steamdtSingleCooldownUntil,
+                        ts: Date.now()
+                    }
+                }, () => { void chrome.runtime.lastError; });
+            }
+            if (hasAlarms && typeof chrome.alarms.create === 'function') {
+                if (typeof chrome.alarms.get === 'function') {
+                    chrome.alarms.get(STEAMDT_QUEUE_ALARM, ( al) => {
+                        void chrome.runtime.lastError;
+                        if (!al) try { chrome.alarms.create(STEAMDT_QUEUE_ALARM, { delayInMinutes: 1, periodInMinutes: 1 }); } catch (e) {}
+                    });
+                } else {
+                    try { chrome.alarms.create(STEAMDT_QUEUE_ALARM, { delayInMinutes: 1, periodInMinutes: 1 }); } catch (e) {}
+                }
+            }
+        } else {
+            if (sess && typeof sess.remove === 'function') {
+                sess.remove([STEAMDT_QUEUE_SESSION_KEY], () => { void chrome.runtime.lastError; });
+            }
+            if (hasAlarms && typeof chrome.alarms.clear === 'function') {
+                try { chrome.alarms.clear(STEAMDT_QUEUE_ALARM, () => { void chrome.runtime.lastError; }); } catch (e) {}
+            }
+        }
+    } catch (e) {  }
+}
+
+async function steamdtRestoreSinglesQueue() {
+    try {
+        const sess = (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.session) ? chrome.storage.session : null;
+        if (!sess || typeof sess.get !== 'function') return false;
+        const snap = await new Promise((resolve) => {
+            sess.get([STEAMDT_QUEUE_SESSION_KEY], ( d) => {
+                void chrome.runtime.lastError;
+                resolve(d && d[STEAMDT_QUEUE_SESSION_KEY] ? d[STEAMDT_QUEUE_SESSION_KEY] : null);
+            });
+        });
+        if (!snap || !Array.isArray(snap.names) || !snap.names.length) {
+            steamdtPersistSinglesState();
+            return false;
+        }
+        const snapCool = Number(snap.cooldownUntil) || 0;
+        if (snapCool > _steamdtSingleCooldownUntil) _steamdtSingleCooldownUntil = snapCool;
+        const q = _steamdtSinglesQueue;
+        for (const name of snap.names.slice(0, STEAMDT_QUEUE_MAX)) {
+            if (typeof name === 'string' && name && !q.enrolled[name]) {
+                q.enrolled[name] = true;
+                q.names.push(name);
+            }
+        }
+        if (!q.names.length) { steamdtPersistSinglesState(); return false; }
+        const apiKey = await new Promise((resolve) => {
+            try {
+                if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.sync && typeof chrome.storage.sync.get === 'function') {
+                    chrome.storage.sync.get({ sps_steamdt_key: '' }, ( s) => {
+                        void chrome.runtime.lastError;
+                        resolve(String((s && s.sps_steamdt_key) || '').trim());
+                    });
+                    return;
+                }
+            } catch (e) {}
+            resolve('');
+        });
+        if (!apiKey) {
+            if (typeof chrome !== 'undefined' && chrome.alarms && typeof chrome.alarms.clear === 'function') {
+                try { chrome.alarms.clear(STEAMDT_QUEUE_ALARM, () => { void chrome.runtime.lastError; }); } catch (e) {}
+            }
+            return false;
+        }
+        steamdtStartSinglesConsumer(apiKey);
+        return true;
+    } catch (e) { return false; }
+}
+
+try {
+    if (typeof chrome !== 'undefined' && chrome.alarms && chrome.alarms.onAlarm && typeof chrome.alarms.onAlarm.addListener === 'function') {
+        chrome.alarms.onAlarm.addListener(( alarm) => {
+            if (alarm && alarm.name === STEAMDT_QUEUE_ALARM) void steamdtRestoreSinglesQueue();
+        });
+    }
+} catch (e) {  }
 
 function steamdtResetRateLimitsForCacheClear() {
     _steamdtCacheEpoch++;
@@ -292,6 +386,8 @@ function steamdtResetRateLimitsForCacheClear() {
     _steamdtLastSingleAt = 0;
     _steamdtSingleCooldownUntil = 0;
     _steamdtSingle429Streak = 0;
+    clearTimeout(_steamdtSinglesRestartTimer);
+    steamdtPersistSinglesState();
 }
 
 function steamdtEnqueueSingles(names, apiKey) {
@@ -305,7 +401,10 @@ function steamdtEnqueueSingles(names, apiKey) {
             q.enrolled[name] = true;
             q.names.push(name);
         }
-        if (q.names.length) steamdtStartSinglesConsumer(apiKey);
+        if (q.names.length) {
+            steamdtPersistSinglesState();
+            steamdtStartSinglesConsumer(apiKey);
+        }
     })();
 }
 
@@ -321,6 +420,7 @@ function steamdtStartSinglesConsumer(apiKey) {
                 const cooldownLeft = _steamdtSingleCooldownUntil - Date.now();
                 if (cooldownLeft > STEAMDT_COOLDOWN_ABANDON_MS) {
                     addLog(`[SteamDT] singles stream paused: 429 cooldown ${Math.ceil(cooldownLeft / 1e3)}s, ${q.names.length} names queued → auto-restart`);
+                    steamdtPersistSinglesState();
                     
                     clearTimeout(_steamdtSinglesRestartTimer);
                     const pollRestart = () => {
@@ -343,9 +443,11 @@ function steamdtStartSinglesConsumer(apiKey) {
                 } else if (steamdtSinglesFailCount[name]) {
                     delete steamdtSinglesFailCount[name];   
                 }
+                if (q.names.length > 0 && q.names.length % 5 === 0) steamdtPersistSinglesState();   
             }
         } finally {
             q.running = false;
+            steamdtPersistSinglesState();
         }
     })();
 }

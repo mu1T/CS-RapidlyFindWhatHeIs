@@ -106,211 +106,70 @@
             _pwClearDoc();
         }
 
-        const modal = document.createElement('div');
-        modal.className = 'sps-pw-modal';
-        const cornerVal = settings.sps_corner_style === 'sharp' ? '2px' : '12px';
-        const cStyle = (settings.sps_container_style || 'auto');
-        const panelBgCls = cStyle === 'solid' ? ' sps-pw-solid' : (cStyle === 'glass' ? ' sps-pw-glass' : '');
-
-        const isFrameModal = (settings.sps_frame_mode || 'pip') === 'modal';
-        modal.className = 'sps-pw-modal' + (isFrameModal ? '' : ' sps-pw-pip-mode');
-        modal.innerHTML = `<div class="sps-pw-overlay"></div>
-            <div class="sps-pw-panel${panelBgCls}" style="--sps-corner:${cornerVal};">
-                <div class="sps-pw-header"><span class="sps-pw-header-title">${txt.pw_title}</span><span class="sps-pw-header-actions"><button type="button" class="sps-frame-ctrl sps-f5e-setme sps-pw-setme" title="${isZh ? '把当前资料页设为我（比赛详情里高亮）' : 'Set current profile as me (highlight in match details)'}">★</button><button class="sps-frame-ctrl sps-pw-refresh" title="${isZh ? '刷新（清除缓存重新查询）' : 'Refresh (clear cache)'}">↻</button><button class="sps-frame-ctrl sps-pw-min" title="${isZh ? '最小化（挂起保留数据）' : 'Minimize'}">—</button><button class="sps-frame-ctrl sps-pw-close">&times;</button></span></div>
-                <div class="sps-pw-body">
-                    ${canSearch ? `<div class="sps-pw-search-row">
-                        <input type="text" class="sps-pw-search-input" placeholder="${isZh ? '输入昵称搜索...' : 'Search by nickname...'}">
-                        <button class="sps-pw-search-btn">${isZh ? '搜索' : 'Search'}</button>
-                    </div>
-                    <div class="sps-pw-search-results" style="display:none;"></div>` : ''}
-                    <div class="sps-pw-result-area"><div class="sps-pw-loading">${isZh ? '📡 读取中...' : '📡 Loading...'}</div></div>
-                </div>
-            </div>`;
-        document.body.appendChild(modal);
-
-        spsFocusWindow(modal);
-        document.dispatchEvent(new CustomEvent('sps-window-focus', { detail: { el: modal } }));
         document._pwDragging = false;
         document._pwClosing = false;
-
-        const pwSetMe = modal.querySelector('.sps-pw-setme');
-        if (pwSetMe) {
-            pwSetMe.addEventListener('click', ( e) => {
-                e.stopPropagation();
-                const sid = String(steamId || '');
-                if (!/^7656\d{13}$/.test(sid)) {
-                    pwSetMe.title = isZh ? '当前资料页 SteamID 无效' : 'Invalid SteamID';
-                    return;
-                }
-                spsWriteAccountId(SPS_PW_MY_SID_KEY, sid, ( ok) => {
-                    pwSetMe.classList.toggle('on', ok);
-                    pwSetMe.title = ok ? (isZh ? '已设为我：' + sid : 'Set as me: ' + sid) : (isZh ? '设置失败（存储未生效）' : 'Failed (not stored)');
-                });
-            });
-            spsReadAccountId([SPS_PW_MY_SID_KEY, 'sps_my_steamid'], ( sid) => {
-                if (!modal.isConnected || !sid) return;
-                if (sid === String(steamId || '')) {
-                    pwSetMe.classList.add('on');
-                    pwSetMe.title = isZh ? '已设为我：' + sid : 'Set as me: ' + sid;
-                } else {
-                    pwSetMe.title = isZh ? '当前设为我：' + sid + '（点此改为本页）' : 'Me: ' + sid + ' (click to change)';
-                }
-            });
-        }
-        const panel = modal.querySelector('.sps-pw-panel');
-        const header = modal.querySelector('.sps-pw-header');
-        
-        panel.addEventListener('pointerdown', () => {
-            spsFocusWindow(modal);
-            document.dispatchEvent(new CustomEvent('sps-window-focus', { detail: { el: modal } }));
-        });
-
-        const PW_MIN_W = 360, PW_MIN_H = 240, PW_DEF_W = 560;
-        if (window.innerWidth < PW_DEF_W + 8) {
-            panel.style.width = Math.max(80, window.innerWidth - 8) + 'px';   
-        }
-        const disposeResize = spsBindResize({ target:  (panel), min: { w: PW_MIN_W, h: PW_MIN_H } });
-
-        let isDragging = false, startX, startY, origX, origY;
-        header.style.cursor = 'grab';
-        header.addEventListener('mousedown', (e) => {
-            if (e.target.closest('.sps-pw-close') || e.target.closest('.sps-pw-refresh') || e.target.closest('.sps-pw-min') || e.target.closest('.sps-pw-setme')) return;
-            document._pwDragging = true;
-            isDragging = true;
-            const rect = panel.getBoundingClientRect();
-            startX = e.clientX; startY = e.clientY;
-            origX = rect.left; origY = rect.top;
-            header.style.cursor = 'grabbing';
-            panel.style.position = 'fixed';
-            panel.style.left = origX + 'px';
-            panel.style.top = origY + 'px';
-            panel.style.margin = '0';
-            e.preventDefault();
-        });
-        _pwOnDoc('mousemove', (e) => {
-            if (!isDragging) return;
-
-            const pos = spsClampPanelPos( (panel),
-                origX + e.clientX - startX, origY + e.clientY - startY);
-            panel.style.left = pos.left + 'px';
-            panel.style.top = pos.top + 'px';
-        });
-        _pwOnDoc('mouseup', () => {
-            if (isDragging) {
-                isDragging = false;
-                header.style.cursor = 'grab';
-                setTimeout(() => { document._pwDragging = false; }, 100);
-            }
-        });
-
-        const cleanupFns = [];
-        
-        cleanupFns.push(disposeResize);
-        const pwRuntimeListener = ( msg) => { onRuntimeMessage(msg); };
-        chrome.runtime.onMessage.addListener(pwRuntimeListener);
-        cleanupFns.push(() => chrome.runtime.onMessage.removeListener(pwRuntimeListener));
-        cleanupFns.push(() => { if (_pwGateTimer) { clearTimeout(_pwGateTimer); _pwGateTimer = null; } });
-
-        const closeModal = () => {
-            spsUnregisterWindow(modal);   
-            document._pwClosing = true;
-            for (const fn of cleanupFns.splice(0)) { try { fn(); } catch (e) {  } }
-            _pwActiveClose = null;
-            modal.remove();
-            _pwClearDoc();
-
-            try { spsCloseModeFilterPop(); } catch (e) {  }
-            const badge = document.querySelector('.sps-pw-badge:not(.sps-f5e-badge)');
-            if (badge) { badge.remove(); layoutBadges(); }
-        };
-        _pwActiveClose = closeModal;
-        
-        modal.querySelector('.sps-pw-close').addEventListener('click', closeModal);
-        modal.querySelector('.sps-pw-overlay').addEventListener('click', () => {
-            const badge = document.querySelector('.sps-pw-badge:not(.sps-f5e-badge)');   
-            if (badge) { modal.style.display = 'none'; }
-            else closeModal();
-        });
-        modal.querySelector('.sps-pw-min').addEventListener('click', () => {
-            modal.style.display = 'none';
-            let badge = document.querySelector('.sps-pw-badge:not(.sps-f5e-badge)');   
-            if (!badge) {
-                badge = document.createElement('button');
-                badge.className = 'sps-pw-badge';
-                document.body.appendChild(badge);
-        badge.addEventListener('click', () => {
-            const m = document.querySelector('.sps-pw-modal:not(.sps-f5e-modal)');   
-            if (m) {
-                m.style.display = 'flex';
-                spsFocusWindow(m);   
-                document.dispatchEvent(new CustomEvent('sps-window-focus', { detail: { el: m } }));
-            }
-            hideBadgeAt(badge);
-        });
-            }
-            badge.textContent = txt.pw_btn || '完美平台';
-            showBadgeAt(badge);
-        });
-
-        modal.querySelector('.sps-pw-refresh').addEventListener('click', () => {
-            const btn = modal.querySelector('.sps-pw-refresh');
-            btn.classList.add('spinning');
-            safeSendMessage({ type: 'CLEAR_PW_CACHE', steamId: activeSid }, () => {
-                setTimeout(() => btn.classList.remove('spinning'), 600);
-                fetchAndRender(activeSid);
-            });
-        });
-
-        const resultArea = modal.querySelector('.sps-pw-result-area');
-
-        if (canSearch) {
-            const searchInput = modal.querySelector('.sps-pw-search-input');
-            const searchBtn = modal.querySelector('.sps-pw-search-btn');
-            const searchResults = modal.querySelector('.sps-pw-search-results');
-            let searchTimer = null;
-
-            function doSearch() {
-                const kw = searchInput.value.trim();
-                if (!kw) {
-                    searchResults.style.display = 'none';
-                    searchResults.innerHTML = '';
-                    return;
-                }
-                searchResults.style.display = 'block';
-                searchResults.innerHTML = `<div class="sps-pw-loading">${isZh ? '搜索中...' : 'Searching...'}</div>`;
-                safeSendMessage({ type: 'SEARCH_PW_USER', keyword: kw }, (res) => {
-                    if (res?.success && res.data?.users?.length) {
-                        searchResults.innerHTML = res.data.users.map(u =>
-                            `<div class="sps-pw-search-item" data-sid="${esc(u.steamId)}">
-                                ${esc(u.pvpNickName) || '?'} <span class="sps-pw-search-item-sub">${esc(u.appNickName)||''} · ${esc(u.steamId)}</span>
-                             </div>`
-                        ).join('');
-                        searchResults.querySelectorAll('.sps-pw-search-item').forEach(el => {
-                            el.addEventListener('click', () => {
-                                searchResults.style.display = 'none';
-                                searchResults.innerHTML = '';
-                                fetchAndRender(el.dataset.sid);
+        const { modal, resultArea, close: closeModal, addCleanup } = spsMountPlatformDataModal({
+            platform: 'pw',
+            title: txt.pw_title,
+            steamId: String(steamId || ''),
+            settings,
+            isZh,
+            modalSelector: '.sps-pw-modal:not(.sps-f5e-modal)',
+            badgeClass: 'sps-pw-badge',
+            badgeSelector: '.sps-pw-badge:not(.sps-f5e-badge)',
+            badgeText: txt.pw_btn || '完美平台',
+            prefix: 'sps-pw',
+            setMe: {
+                cls: 'sps-f5e-setme sps-pw-setme',
+                write: (sid, cb) => spsWriteAccountId(SPS_PW_MY_SID_KEY, sid, cb),
+                read: (cb) => spsReadAccountId([SPS_PW_MY_SID_KEY, 'sps_my_steamid'], cb)
+            },
+            search: {
+                enabled: canSearch,
+                placeholder: isZh ? '输入昵称搜索...' : 'Search by nickname...',
+                onSearch: (kw, searchResults) => {
+                    searchResults.style.display = 'block';
+                    searchResults.innerHTML = `<div class="sps-pw-loading">${isZh ? '搜索中...' : 'Searching...'}</div>`;
+                    safeSendMessage({ type: 'SEARCH_PW_USER', keyword: kw }, (res) => {
+                        if (res?.success && res.data?.users?.length) {
+                            searchResults.innerHTML = res.data.users.map(u =>
+                                `<div class="sps-pw-search-item" data-sid="${esc(u.steamId)}">
+                                    ${esc(u.pvpNickName) || '?'} <span class="sps-pw-search-item-sub">${esc(u.appNickName)||''} · ${esc(u.steamId)}</span>
+                                 </div>`
+                            ).join('');
+                            searchResults.querySelectorAll('.sps-pw-search-item').forEach(( el) => {
+                                el.addEventListener('click', () => {
+                                    searchResults.style.display = 'none';
+                                    searchResults.innerHTML = '';
+                                    fetchAndRender(el.dataset.sid);
+                                });
                             });
-                        });
-                    } else {
-                        searchResults.innerHTML = '<div class="sps-pw-error">' + (isZh ? '未找到玩家' : 'No users found') + '</div>';
-                    }
-                });
-            }
-
-            searchInput.addEventListener('input', () => {
-                clearTimeout(searchTimer);
-                const kw = searchInput.value.trim();
-                if (!kw) {
-                    searchResults.style.display = 'none';
-                    searchResults.innerHTML = '';
-                    return;
+                        } else {
+                            searchResults.innerHTML = '<div class="sps-pw-error">' + (isZh ? '未找到玩家' : 'No users found') + '</div>';
+                        }
+                    });
                 }
-                searchTimer = setTimeout(doSearch, 500);
-            });
-            searchBtn.addEventListener('click', doSearch);
-            searchInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { clearTimeout(searchTimer); doSearch(); } });
-        }
+            },
+            onDoc: _pwOnDoc,
+            clearDoc: _pwClearDoc,
+            onDragChange: (dragging) => {
+                if (dragging) document._pwDragging = true;
+                else setTimeout(() => { document._pwDragging = false; }, 100);
+            },
+            onRefresh: (done) => {
+                safeSendMessage({ type: 'CLEAR_PW_CACHE', steamId: activeSid }, () => {
+                    done();
+                    fetchAndRender(activeSid);
+                });
+            },
+            onRuntimeMessage: (msg) => { onRuntimeMessage(msg); },
+            onClose: () => {
+                document._pwClosing = true;
+                _pwActiveClose = null;
+            }
+        });
+        addCleanup(() => { if (_pwGateTimer) { clearTimeout(_pwGateTimer); _pwGateTimer = null; } });
+        _pwActiveClose = closeModal;
 
         let activeSid = steamId;
         let _overviewReq = 0;
@@ -333,15 +192,41 @@
             });
             const detailEl = resultArea.querySelector('.sps-pw-detail');
             if (!detailEl) return;
-            detailEl.innerHTML = `<div class="sps-pw-loading">${isZh ? '📡 读取中...' : '📡 Loading...'}</div>`;
+            detailEl.innerHTML = `<div class="sps-pw-loading">${isZh ? '读取中...' : 'Loading...'}</div>`;
             const myReq = ++_seasonReq;
             safeSendMessage({ type: 'FETCH_PW_SEASON', steamId: activeSid, seasonId }, (res) => {
                 if (myReq !== _seasonReq || !detailEl.isConnected) return;
                 if (res?.success && res.data?.success) {
+                    if (overview) {
+                        const nextName = (res.data.name && res.data.name !== '未知玩家') ? String(res.data.name) : '';
+                        const nextAva = String(res.data.avatar || '');
+                        let heroDirty = false;
+                        if ((!overview.name || overview.name === '未知玩家') && nextName) { overview.name = nextName; heroDirty = true; }
+                        if (!overview.avatar && nextAva) { overview.avatar = nextAva; heroDirty = true; }
+                        if (heroDirty) {
+                            const userEl = resultArea.querySelector('.sps-panel-hero-user');
+                            if (userEl) {
+                                if (overview.avatar && !userEl.querySelector('.sps-pw-avatar')) {
+                                    userEl.insertAdjacentHTML('afterbegin', `<img class="sps-panel-hero-ava sps-pw-avatar" src="${safeUrl(overview.avatar)}" alt="" referrerpolicy="no-referrer">`);
+                                }
+                                const nameEl = userEl.querySelector('.sps-pw-player-name');
+                                if (nameEl && overview.name) {
+                                    const badge = nameEl.querySelector('.sps-pw-ban-badge');
+                                    nameEl.innerHTML = esc(overview.name) + (badge ? badge.outerHTML : '');
+                                }
+                            }
+                        }
+                    }
                     renderPWSeasonDetail(detailEl, res.data, overview, isZh,
                         { steamId: String(activeSid), detail: settings.sps_pw_detail === true });   
                 } else {
-                    detailEl.innerHTML = `<div class="sps-pw-error">❌ ${res?.data?.error || '查询失败'}</div>`;
+                    const errCode = res?.data?.error || '';
+                    const errText = errCode === 'PW_AUTH_REQUIRED'
+                        ? (isZh ? '完美世界接口现需登录凭证：请打开扩展设置页 →「完美世界」登录后刷新重试' : 'Perfect World API requires login token: sign in under Extension Options → Perfect World and retry')
+                        : errCode === 'PW_TOKEN_EXPIRED'
+                            ? (isZh ? '完美世界登录凭证已失效：请打开扩展设置页重新登录后刷新重试' : 'Perfect World login token expired: re-authenticate in Extension Options and retry')
+                            : (errCode || (isZh ? '查询失败' : 'Query failed'));
+                    detailEl.innerHTML = `<div class="sps-pw-error">${esc(errText)}</div>`;
                 }
             });
         }
@@ -353,7 +238,7 @@
             activeSid = sid;
             const myReq = ++_overviewReq;
             if (!keepLayout) {
-                resultArea.innerHTML = `<div class="sps-pw-loading">${isZh ? '📡 读取中...' : '📡 Loading...'}</div>`;
+                resultArea.innerHTML = `<div class="sps-pw-loading">${isZh ? '读取中...' : 'Loading...'}</div>`;
             }   
             safeSendMessage({ type: 'FETCH_PW_STATS', steamId: sid }, (res) => {
                 if (myReq !== _overviewReq) return; 
@@ -362,10 +247,16 @@
                     if (keepLayout && overview) {
                         
                         const gateEl = resultArea.querySelector('.sps-pw-chart-gate');
-                        if (gateEl) gateEl.textContent = isZh ? '⚠️ 历史赛季统计加载失败（点右上角 ↻ 重试）' : '⚠️ Season history failed (click ↻ to retry)';
+                        if (gateEl) gateEl.textContent = isZh ? '历史赛季统计加载失败（点右上角 ↻ 重试）' : 'Season history failed (click ↻ to retry)';
                         return;
                     }
-                    resultArea.innerHTML = `<div class="sps-pw-error">❌ ${res?.data?.error || '查询失败'}</div>`;
+                    const errCode = res?.data?.error || '';
+                    const errText = errCode === 'PW_AUTH_REQUIRED'
+                        ? (isZh ? '完美世界接口现需登录凭证：请打开扩展设置页 →「完美世界」登录后刷新重试' : 'Perfect World API requires login token: sign in under Extension Options → Perfect World and retry')
+                        : errCode === 'PW_TOKEN_EXPIRED'
+                            ? (isZh ? '完美世界登录凭证已失效：请打开扩展设置页重新登录后刷新重试' : 'Perfect World login token expired: re-authenticate in Extension Options and retry')
+                            : (errCode || (isZh ? '查询失败' : 'Query failed'));
+                    resultArea.innerHTML = `<div class="sps-pw-error">${esc(errText)}</div>`;
                     return;
                 }
                 overview = res.data;
@@ -379,7 +270,7 @@
                             _pwPendingPhase2 = null;
                             addDebugLog('pw', `phase2 gate timeout twice, give up steamid=${sid}`);
                             const gate = resultArea.querySelector('.sps-pw-chart-gate');
-                            if (gate) gate.textContent = isZh ? '⚠️ 历史赛季统计加载失败（点右上角 ↻ 重试）' : '⚠️ Season history failed (click ↻ to retry)';
+                            if (gate) gate.textContent = isZh ? '历史赛季统计加载失败（点右上角 ↻ 重试）' : 'Season history failed (click ↻ to retry)';
                             
                             resultArea.querySelectorAll('.sps-pw-drawer-item.sps-pw-skel').forEach(el => {
                                 el.classList.remove('sps-pw-skel');
@@ -417,7 +308,7 @@
                 if (!msg.data || msg.data.error) {
                     addDebugLog('pw', `phase2 error=${msg.data && msg.data.error} steamid=${msg.steamId}`);
                     const gate = resultArea.querySelector('.sps-pw-chart-gate');
-                    if (gate) gate.textContent = isZh ? '⚠️ 历史赛季统计加载失败' : '⚠️ Season history failed';
+                    if (gate) gate.textContent = isZh ? '历史赛季统计加载失败' : 'Season history failed';
                     
                     resultArea.querySelectorAll('.sps-pw-drawer-item.sps-pw-skel').forEach(el => {
                         el.classList.remove('sps-pw-skel');
@@ -547,46 +438,49 @@
             : renderSeasonChart(ov.seasonList || [], isZh, ov.stars, body._spsTrendPage);
         body._spsSeasonReselect = selectSeason;
 
+        const pwList = Array.isArray(ov.seasonList) ? ov.seasonList : [];
+        const curSeasonObj = pwList.find(( s) => s && s.current && s.score > 0) || pwList.find(( s) => s && s.score > 0) || null;
+        const heroScore = ov.currentScore > 0 ? ov.currentScore : (curSeasonObj ? curSeasonObj.score : 0);
+        const curSeasonTag = curSeasonObj && curSeasonObj.season ? pwSeasonLabel(curSeasonObj.season, isZh) : '';
+        const peakObj = pwList.reduce(( best,  s) => (s && s.score > (best ? best.score : 0) ? s : best), null);
+        const heroPeakScore = ov.maxScore > 0 ? ov.maxScore : (peakObj ? peakObj.score : 0);
+        const heroPeakSeason = ov.maxScore > 0 ? (ov.maxSeason || '') : (peakObj ? peakObj.season : '');
+        const pwPeakText = heroPeakScore > 0
+            ? `${isZh ? '历史最高 ' : 'Peak '}${Math.round(heroPeakScore)}${heroPeakSeason ? ' · ' + pwSeasonLabel(heroPeakSeason, isZh) : ''}`
+            : '';
+        const heroHtml = spsRenderPlatformHeroHtml({
+            platform: 'pw',
+            avatarUrl: ov.avatar ? safeUrl(ov.avatar) : '',
+            nameHtml: esc(ov.name),
+            banBadgeHtml: banBadge,
+            subHtml: isZh ? '完美世界竞技平台' : 'PVP Platform',
+            scoreText: heroScore > 0 ? String(Math.round(heroScore)) : '',
+            scoreLabel: heroScore > 0 ? `${isZh ? '完美 ELO' : 'PW ELO'}${curSeasonTag ? ' · ' + curSeasonTag : ''}` : '',
+            peakText: pwPeakText
+        });
         body.innerHTML = `
-            <div class="sps-panel-hero sps-pw-player">
-                <div class="sps-panel-hero-user">
-                    ${ov.avatar ? `<img class="sps-panel-hero-ava sps-pw-avatar" src="${safeUrl(ov.avatar)}" alt="" referrerpolicy="no-referrer">` : ''}
-                    <div class="sps-panel-hero-meta sps-pw-player-info">
-                        <div class="sps-panel-hero-name sps-pw-player-name">${esc(ov.name)}${banBadge}</div>
-                        <div class="sps-panel-hero-sub">${isZh ? '完美世界竞技平台' : 'PVP Platform'}${ov.currentScore > 0 ? ` · <span class="sps-rank-pill">${ov.currentScore}</span>` : ''}</div>
-                    </div>
-                </div>
+            <div class="sps-vp-top-bar">
+                ${heroHtml}
+                ${items ? `<div class="sps-pw-drawer sps-vp-top-drawer">
+                    <button class="sps-pw-drawer-btn"><span class="sps-pw-drawer-cur">${isZh ? '选择赛季' : 'Select season'}</span><span class="sps-pw-drawer-arrow">▾</span></button>
+                    <div class="sps-pw-drawer-panel">${items}</div>
+                </div>` : ''}
             </div>
-            ${items ? `<div class="sps-pw-drawer">
-                <button class="sps-pw-drawer-btn"><span class="sps-pw-drawer-cur">${isZh ? '选择赛季' : 'Select season'}</span><span class="sps-pw-drawer-arrow">▾</span></button>
-                <div class="sps-pw-drawer-panel">${items}</div>
-            </div>` : ''}
             <div class="sps-pw-detail"><div class="sps-pw-loading">${isZh ? '读取中...' : 'Loading...'}</div></div>
             ${chartHtml ? `<div class="sps-pw-sec">${isZh ? '赛季 ELO 趋势' : 'Season Trend'}</div><div class="sps-card-section">${chartHtml}</div>` : ''}`;
 
         bindPWRosterEntry(body.querySelector('.sps-pw-detail'));
 
-        const drawer = body.querySelector('.sps-pw-drawer');
-        if (drawer) {
-            const btn = drawer.querySelector('.sps-pw-drawer-btn');
-            btn.addEventListener('click', (e) => {
-                e.stopPropagation();
-                drawer.classList.toggle('open');
-            });
-            drawer.querySelectorAll('.sps-pw-drawer-item').forEach(item => {
-                item.addEventListener('click', () => {
-                    selectSeason(item.dataset.season);
-                    drawer.classList.remove('open');
-                });
-            });
-            if (_pwDrawerDocClick) document.removeEventListener('click', _pwDrawerDocClick);
-            _pwDrawerDocClick = (e) => {
-                if (drawer.classList.contains('open') && !drawer.contains(e.target)) {
-                    drawer.classList.remove('open');
-                }
-            };
-            document.addEventListener('click', _pwDrawerDocClick);
-        }
+        spsBindPlatformSeasonDrawer(body, {
+            drawerSelector: '.sps-pw-drawer',
+            itemSelector: '.sps-pw-drawer-item',
+            onSelect: selectSeason,
+            registerDocClick: (docCloser) => {
+                if (_pwDrawerDocClick) document.removeEventListener('click', _pwDrawerDocClick);
+                _pwDrawerDocClick = docCloser;
+                document.addEventListener('click', _pwDrawerDocClick);
+            }
+        });
 
         bindTrendNav(body);
         
@@ -612,72 +506,14 @@
     }
 
     function bindPWChartTip(body, selectSeason, isZh) {
-        const svg =  (body.querySelector('.sps-pw-chart'));
-        if (!svg) return;
-        const NS = 'http://www.w3.org/2000/svg';
-        const tipG = document.createElementNS(NS, 'g');
-        tipG.setAttribute('style', 'display:none; pointer-events:none;');
-        svg.appendChild(tipG);
-        const showTip = (x, y, label, score, meta) => {
-            tipG.innerHTML = '';
-            const rect = document.createElementNS(NS, 'rect');
-            rect.setAttribute('rx', '4');
-            rect.setAttribute('y', '2');
-            rect.setAttribute('height', '18');
-            rect.setAttribute('fill', 'rgba(12,16,22,0.95)');
-            rect.setAttribute('stroke', 'rgba(102,192,244,0.35)');
-            const txt = document.createElementNS(NS, 'text');
-            txt.setAttribute('x', '8');
-            txt.setAttribute('y', '15');
-            txt.setAttribute('font-size', '10');
-            txt.setAttribute('fill', '#e9ebee');
-            const t1 = document.createElementNS(NS, 'tspan');
-            t1.setAttribute('fill', '#66c0f4');
-            t1.textContent = label;
-            txt.appendChild(t1);
-            txt.appendChild(document.createTextNode(` ${score}${isZh ? '分' : ''}${meta ? ` · ${meta}` : ''}`));
-            tipG.appendChild(rect);
-            tipG.appendChild(txt);
-            const w = txt.getComputedTextLength();
-            const tipW = w + 14;
-            const tipH = 24;
-            const vb = ( (svg)).viewBox.baseVal;
-            let tx = x + 10;
-            let ty = y - 12;
-            if (tx + tipW > vb.width - 2) tx = x - tipW - 10;   
-            if (tx < 2) tx = 2;                                   
-            if (ty < 2) ty = y + 14;                              
-            if (ty + tipH > vb.height - 2) ty = vb.height - tipH - 2;   
-            rect.setAttribute('width', String(tipW));
-            tipG.setAttribute('transform', `translate(${tx.toFixed(1)}, ${ty.toFixed(1)})`);
-            tipG.style.display = 'block';
-        };
-        const clearDotHover = () => {
-            svg.querySelectorAll('circle.dot.sps-dot-hover, text.num.sps-dot-hover').forEach(el => el.classList.remove('sps-dot-hover'));
-        };
-        svg.addEventListener('mousemove', (e) => {
-            const c = e.target.closest('circle[data-label], text.num[data-label]');
-            clearDotHover();
-            if (!c) { tipG.style.display = 'none'; return; }
-            
-            const seasonSel = (window.CSS && CSS.escape) ? CSS.escape(String(c.dataset.season || '')) : '';
-            const dot = seasonSel ? svg.querySelector(`circle.dot[data-season="${seasonSel}"]`) : null;
-            if (dot) dot.classList.add('sps-dot-hover');
-            const num = seasonSel ? svg.querySelector(`text.num[data-season="${seasonSel}"]`) : null;
-            if (num) num.classList.add('sps-dot-hover');
-            const pt = ( (svg)).createSVGPoint();
-            pt.x = e.clientX;
-            pt.y = e.clientY;
-            const ctm = ( (svg)).getScreenCTM();
-            if (ctm) {
-                const loc = pt.matrixTransform(ctm.inverse());
-                showTip(loc.x, loc.y, c.dataset.label, c.dataset.score, c.dataset.meta);
+        spsBindPlatformChartTip(body, {
+            svgSelector: '.sps-pw-chart',
+            selectSeason: selectSeason,
+            formatText: (c) => {
+                const score = (c && c.dataset && c.dataset.score) || '';
+                const meta = (c && c.dataset && c.dataset.meta) || '';
+                return ` ${score}${isZh ? '分' : ''}${meta ? ` · ${meta}` : ''}`;
             }
-        });
-        svg.addEventListener('mouseleave', () => { tipG.style.display = 'none'; clearDotHover(); });
-        svg.addEventListener('click', (e) => {
-            const c = e.target.closest('circle[data-season], text.num[data-season]');
-            if (c && c.dataset.season && typeof selectSeason === 'function') selectSeason(c.dataset.season);
         });
     }
 
@@ -1402,25 +1238,20 @@
         const secs = pwPlayerSections(p, isZh, opts.roundTotal, opts.season);
         const detail = secs.map((s) => `<div class="sps-md-sec"><div class="sps-md-sec-h">${esc(s.label)}</div><div class="sps-md-sec-b">${s.chips.join('')}</div></div>`).join('');
         const cnt = secs.reduce((a, s) => a + s.chips.length, 0);
-        return `<div class="sps-f5e-rt-player${me ? ' me' : ''}${self ? ' self' : ''}${opts.expanded ? ' open' : ''}">
-            <div class="sps-md-line">
-                ${ava ? `<img class="sps-f5e-rt-ava" src="${ava}" alt="" referrerpolicy="no-referrer">` : '<span class="sps-f5e-rt-ava"></span>'}
-                <div class="sps-f5e-rt-main">
-                    <div class="sps-f5e-rt-top">${pwRosterNameHtml(p, isZh, opts.idx)}${tier ? `<i class="sps-f5e-rt-tier" title="${isZh ? '本场段位' : 'Tier'} ">${esc(tier)}</i>` : ''}${badges}</div>
-                    <div class="sps-f5e-rt-stats">
-                        <span class="sps-pw-mh-val pw">${pwNum(p.kills)}/${pwNum(p.assists)}/${pwNum(p.deaths)}</span>
-                        <span class="sps-f5e-rt-diff ${pwNum(p.kills) > pwNum(p.deaths) ? 'sps-val-hi' : (pwNum(p.kills) < pwNum(p.deaths) ? 'sps-val-low' : '')}">${pwNum(p.kills) >= pwNum(p.deaths) ? '+' + (pwNum(p.kills) - pwNum(p.deaths)) : (pwNum(p.kills) - pwNum(p.deaths))}</span>
-                        <span class="sps-f5e-rt-s">ADR ${pwMdVal(p.adr, 1)}</span>
+        const diff = pwNum(p.kills) - pwNum(p.deaths);
+        const adrTone = spsMetricToneClass('adr', pwNum(p.adr));
+        const ratTone = spsMetricToneClass('rating', pwNum(pwRatOf(p)));
+        const topHtml = `${pwRosterNameHtml(p, isZh, opts.idx)}${tier ? `<i class="sps-f5e-rt-tier" title="${isZh ? '本场段位' : 'Tier'} ">${esc(tier)}</i>` : ''}${badges}`;
+        const statsHtml = `<span class="sps-pw-mh-val pw">${pwNum(p.kills)}/${pwNum(p.assists)}/${pwNum(p.deaths)}</span>
+                        <span class="sps-f5e-rt-diff ${spsMetricToneClass('diff', diff)}">${diff >= 0 ? '+' + diff : diff}</span>
+                        <span class="sps-f5e-rt-s ${adrTone}">ADR ${pwMdVal(p.adr, 1)}</span>
                         <span class="sps-f5e-rt-s">HS% ${hsPct}</span>
                         <span class="sps-f5e-rt-s">WE ${pwMdVal(p.we, 2)}</span>
-                        <span class="sps-f5e-rt-s">Rat ${pwMdVal(pwRatOf(p), 2)}</span>
-                        ${quick}
-                    </div>
-                </div>
-                <button type="button" class="sps-md-toggle" title="${isZh ? '展开/收起本场全部数据' : 'Toggle all stats'}">${isZh ? '详情' : 'INFO'}<b>${cnt}</b></button>
-            </div>
-            <div class="sps-md-detail">${detail}</div>
-        </div>`;
+                        <span class="sps-f5e-rt-s ${ratTone}">Rat ${pwMdVal(pwRatOf(p), 2)}</span>
+                        ${quick}`;
+        return `<div class="sps-f5e-rt-player${me ? ' me' : ''}${self ? ' self' : ''}${opts.expanded ? ' open' : ''}">${spsRenderRosterPlayerBodyHtml({
+            ava: ava, topHtml: topHtml, statsHtml: statsHtml, detailHtml: detail, chipCount: cnt, isZh: isZh
+        })}</div>`;
     }
 
     function pwTeamAgg(team) {
@@ -1632,7 +1463,7 @@
                 : `<span class="sps-md-demo off" title="${isZh ? '需先在设置页填好完美 token 与「我的 SteamID」' : 'Set your PW token and SteamID in options first'}">⬇ ${demoLabel}</span>`);
         
         const diag = r.nameMissing
-            ? `<div class="sps-md-diag">⚠ ${isZh ? '未能识别昵称字段，已退用 SteamID。可把下列官方字段名反馈给作者：' : 'Player name field not detected; falling back to SteamID. Report these keys:'} <code>${esc((r.rawKeys || []).join(', '))}</code></div>`
+            ? `<div class="sps-md-diag">${isZh ? '未能识别昵称字段，已退用 SteamID。可把下列官方字段名反馈给作者：' : 'Player name field not detected; falling back to SteamID. Report these keys:'} <code>${esc((r.rawKeys || []).join(', '))}</code></div>`
             : '';
 
         const vr = (opts && opts.rowView) || null;
@@ -1721,65 +1552,16 @@
         const viewSid = String((ctx && ctx.steamId) || '');
         if (_pwRosterActiveClose) _pwRosterActiveClose();
         const skin = spsHostPanelSkin('.sps-pw-modal:not(.sps-f5e-modal) .sps-pw-panel');
-        const modal = document.createElement('div');
-        modal.className = 'sps-pw-modal sps-pw-roster sps-pw-pip-mode';
-        modal.innerHTML = `<div class="sps-pw-overlay"></div>
-            <div class="sps-pw-panel${skin.cls ? ' ' + skin.cls : ''}" style="--sps-corner:${skin.corner};">
-                <div class="sps-pw-header"><span class="sps-pw-header-title">${isZh ? '比赛详情' : 'Match details'}</span>
-                    <span class="sps-pw-header-actions">
-                        <button type="button" class="sps-md-allbtn" title="${isZh ? '展开/收起全部玩家的明细' : 'Expand/collapse all'}">${isZh ? '展开全部' : 'Expand all'}</button>
-                        <button class="sps-frame-ctrl sps-pw-roster-close">&times;</button>
-                    </span></div>
-                <div class="sps-pw-body"><div class="sps-f5e-roster-body"><div class="sps-pw-loading">${isZh ? '📡 读取中...' : '📡 Loading...'}</div></div></div>
-            </div>`;
-        document.body.appendChild(modal);
-        spsFocusWindow(modal);
-        document.dispatchEvent(new CustomEvent('sps-window-focus', { detail: { el: modal } }));
-        const panel =  (modal.querySelector('.sps-pw-panel'));
-        panel.addEventListener('pointerdown', () => { spsFocusWindow(modal); document.dispatchEvent(new CustomEvent('sps-window-focus', { detail: { el: modal } })); });
-        const disposeResize = spsBindResize({ target: panel, min: { w: 420, h: 260 } });
-        const header =  (modal.querySelector('.sps-pw-header'));
-        let dragging = false, sx = 0, sy = 0, ox = 0, oy = 0;
-        header.style.cursor = 'grab';
-        header.addEventListener('mousedown', ( e) => {
-            if ( (e.target).closest('.sps-pw-roster-close') ||  (e.target).closest('.sps-md-allbtn')) return;
-            dragging = true;
-            const r = panel.getBoundingClientRect();
-            sx = e.clientX; sy = e.clientY; ox = r.left; oy = r.top;
-            header.style.cursor = 'grabbing';
-            panel.style.position = 'fixed'; panel.style.left = ox + 'px'; panel.style.top = oy + 'px'; panel.style.margin = '0';
-            e.preventDefault();
+        const shell = spsMountPlatformRosterShell({
+            platform: 'pw',
+            isZh: isZh,
+            skin: skin,
+            modalClass: 'sps-pw-modal sps-pw-roster sps-pw-pip-mode',
+            closeClass: 'sps-pw-roster-close',
+            onClose: (fn) => { if (_pwRosterActiveClose === fn) _pwRosterActiveClose = null; }
         });
-        const onMove = ( e) => {
-            if (!dragging) return;
-            const pos = spsClampPanelPos(panel, ox + e.clientX - sx, oy + e.clientY - sy);
-            panel.style.left = pos.left + 'px'; panel.style.top = pos.top + 'px';
-        };
-        const onUp = () => { if (dragging) { dragging = false; header.style.cursor = 'grab'; } };
-        document.addEventListener('mousemove', onMove);
-        document.addEventListener('mouseup', onUp);
-        const close = () => {
-            spsUnregisterWindow(modal);
-            document.removeEventListener('mousemove', onMove);
-            document.removeEventListener('mouseup', onUp);
-            try { disposeResize(); } catch (e) {  }
-            if (_pwRosterActiveClose === close) _pwRosterActiveClose = null;
-            modal.remove();
-        };
+        const { modal, bodyEl, close } = shell;
         _pwRosterActiveClose = close;
-        modal.querySelector('.sps-pw-roster-close').addEventListener('click', close);
-        modal.querySelector('.sps-pw-overlay').addEventListener('click', close);
-        const bodyEl =  (modal.querySelector('.sps-f5e-roster-body'));
-        
-        bodyEl.addEventListener('click', ( e) => {
-            const btn = e.target.closest ? e.target.closest('.sps-md-toggle') : null;
-            if (!btn) return;
-            const row = btn.closest('.sps-f5e-rt-player');
-            if (!row) return;
-            e.preventDefault(); e.stopPropagation();
-            row.classList.toggle('open');
-            btn.classList.toggle('on', row.classList.contains('open'));
-        });
 
         bodyEl.addEventListener('click', ( e) => {
             const btn = e.target.closest ? e.target.closest('[data-pw-demo]') : null;
@@ -1846,15 +1628,6 @@
                 }
                 flash(fail, fail);
             }, 30000);
-        });
-        const allBtn =  (modal.querySelector('.sps-md-allbtn'));
-        allBtn.addEventListener('click', ( e) => {
-            e.preventDefault(); e.stopPropagation();
-            const on = !bodyEl.classList.contains('sps-md-all');
-            bodyEl.classList.toggle('sps-md-all', on);
-            bodyEl.querySelectorAll('.sps-f5e-rt-player').forEach(( r2) => r2.classList.remove('open'));
-            bodyEl.querySelectorAll('.sps-md-toggle').forEach(( b2) => b2.classList.remove('on'));
-            allBtn.textContent = on ? (isZh ? '收起全部' : 'Collapse all') : (isZh ? '展开全部' : 'Expand all');
         });
         const mySid = await pwReadMySteamId();   
         if (!modal.isConnected) return;
@@ -1938,72 +1711,98 @@
                 <div class="sps-bar-wrap"><div class="sps-bar-fill" style="width:${hsRatio}%;"></div></div></div>`;
         }).join('') || '<div class="sps-pw-na">—</div>';
 
-        const isCurrent = d.seasonId === ov.currentSeason;
-        const scoreLabel = isCurrent ? (isZh ? '当前ELO' : 'Current ELO') : (isZh ? '赛季ELO' : 'Season End ELO');
-
         const maxSeasonSuffix = ov.maxScore > 0 && ov.maxSeason ? ` (${pwSeasonLabel(ov.maxSeason, isZh)})` : '';
-
         const maxStars = ov.maxSeason === ov.currentSeason ? ov.stars
             : (((ov.seasonList || []).find(( x) => x.season === ov.maxSeason) || {}).peakStars || 0);
-        const maxScoreText = ov.maxScore > 0
-            ? `<span class="sps-gold-pill">${ov.maxScore}${pwTierSuffix(pwSDecor(ov.maxSeason, ov.maxScore, isZh, maxStars), isZh)}${maxSeasonSuffix}</span>`
-            : '-';
-
+        
         const summaryHtml = ov.summary
             ? `<div class="sps-pw-tag">${esc(String(ov.summary))}</div>` : '';
-
         const hasScoreList = Array.isArray(d.scoreList) && d.scoreList.length > 0;
-
-        const histStar = ( st,  sc) => {
-            const sN = pwNum(st), cN = pwNum(sc);
-            return (sN > 0 && cN >= 2401) ? '★' + sN : (cN > 0 ? String(cN) : '');
-        };
-        const hist5 = hasScoreList
-            ? d.scoreList.slice(0, 5).map(( r) => histStar(r && r.stars, r && r.score) || (isZh ? '定级' : 'Place'))
-            : (detailEl._pwFullData.mh || []).slice(0, 5).reverse().map(( m) => {
-                return histStar(m.stars, m.score) || '—';   
-            });
 
         const pwGi = ( p) => `<div class="sps-pw-gi"><span class="sps-pw-lb">${p[0]}</span><span class="sps-pw-gv">${p[1]}</span></div>`;
         const ratCls = d.pwRating >= 1.2 ? 'sps-val-hi' : (d.pwRating >= 1.0 ? 'sps-val-mid' : '');
         const kdCls = d.kd >= 1.1 ? 'sps-val-hi' : (d.kd >= 1.0 ? 'sps-val-mid' : '');
         const adrCls = d.adr >= 85 ? 'sps-val-hi' : (d.adr >= 75 ? 'sps-val-mid' : '');
-        detailEl.innerHTML = `<div class="sps-pw-sec">${isZh?'用户信息':'Info'}</div>
-            <div class="sps-pw-grid sps-pw-grid-3col sps-card-section">${[
-                [isZh?'玩家':'Player', esc(ov.name || d.name)],
-                [isZh?'赛季':'Season', d.seasonId ? pwSeasonLabel(d.seasonId, isZh) : '-'],
-                [isZh?'场次/胜率':'Matches/W%',`${d.cnt}场 / ${d.winRate.toFixed(1)}%`],
-                [scoreLabel, `<span class="sps-rank-pill">${d.currentScore}${pwTierSuffix(pwSDecor(d.seasonId, d.currentScore, isZh, d.stars), isZh)}</span>`],
-                [isZh?'历史最高':'All-Time High', maxScoreText],
-                ['<span class="sps-pw-gi-blank"></span>', '']   
-            ].map(pwGi).join('')}</div>
-            ${hist5.length?`<div class="sps-pw-trend">${isZh?'近5局':'Recent5'}: ${hist5.join(' ← ')}</div>`:''}
-            <div class="sps-pw-sec">${isZh?'数据表现':'Stats'}</div>
-            <div class="sps-pw-grid sps-pw-grid-3col sps-card-section">${[
-                ['PW Rating', `<span class="${ratCls}">${d.pwRating.toFixed(2)}</span>`],
-                ['ADR', `<span class="${adrCls}">${d.adr.toFixed(1)}</span>`],
-                ['K/D', `<span class="${kdCls}">${d.kd.toFixed(2)}</span>`],
-                ['RWS', d.rws.toFixed(2)],
-                [isZh?'爆头率':'HS%', d.hsRatio.toFixed(1)+'%'],
-                ['WE', d.avgWe.toFixed(2)]
-            ].map(pwGi).join('')}</div>
-            <div class="sps-pw-sec">${isZh?'各项数据':'Data Analysis'}</div>
-            <div class="sps-pw-radar-box sps-card-section">${renderPentagonRadar([
-                { label: isZh ? '枪法' : 'Shot', score: d.shot.toFixed(2), value: d.shot, grade: pwGradeOf(d.shot) },
-                { label: isZh ? '狙击' : 'Snipe', score: d.snipe.toFixed(2), value: d.snipe, grade: pwGradeOf(d.snipe) },
-                { label: isZh ? '突破' : 'Breach', score: d.breach.toFixed(2), value: d.breach, grade: pwGradeOf(d.breach) },
-                { label: isZh ? '道具' : 'Util', score: d.prop.toFixed(2), value: d.prop, grade: pwGradeOf(d.prop) },
-                { label: isZh ? '残局' : 'Clutch', score: d.victory.toFixed(2), value: d.victory, grade: pwGradeOf(d.victory) }
-            ], 'pw')}</div>
-            ${summaryHtml}
+        const wrCls = d.winRate >= 55 ? 'sps-val-hi' : '';
+        const pwTrendPts = (() => {
+            const mh = Array.isArray(d.matchHistory) ? d.matchHistory : [];
+            if (mh.length >= 2) {
+                return mh.slice(0, 15).reverse().map(( m) => ({
+                    rating: pwNum(m.pwRating || m.rating),
+                    score: pwNum(m.score || m.pvpScore),
+                    win: typeof m.isWin === 'boolean' ? m.isWin : null,
+                    label: [m.date, m.map].filter(Boolean).join(' ')
+                }));
+            }
+            if (hasScoreList) {
+                const dates = Array.isArray(d.historyDates) ? d.historyDates : [];
+                return d.scoreList.slice(0, 15).map(( r,  idx) => ({
+                    rating: 0,
+                    score: pwNum(r && r.score),
+                    win: null,
+                    label: dates[idx] ? String(dates[idx]) : ''
+                })).reverse();
+            }
+            return [];
+        })();
+        const pwRecentTrendHtml = spsRenderRecentTrendCardHtml(pwTrendPts, { platform: 'pw', isZh: isZh });
+        detailEl.innerHTML = `<div class="sps-vp-split-main">
+                <div class="sps-vp-col-stats">
+                    <div class="sps-pw-sec">${isZh?'数据表现':'Stats'}</div>
+                    <div class="sps-pw-grid sps-pw-grid-3col sps-vp-kpi-grid sps-card-section">${[
+                        ['PW Rating', `<span class="${ratCls}">${d.pwRating.toFixed(2)}</span>`],
+                        ['ADR', `<span class="${adrCls}">${d.adr.toFixed(1)}</span>`],
+                        ['K/D', `<span class="${kdCls}">${d.kd.toFixed(2)}</span>`],
+                        [isZh?'胜率':'Win%', `<span class="${wrCls}">${d.winRate.toFixed(1)}%</span>`],
+                        ['RWS', d.rws.toFixed(2)],
+                        [isZh?'爆头率':'HS%', d.hsRatio.toFixed(1)+'%'],
+                        ['WE', d.avgWe.toFixed(2)],
+                        [isZh?'场次':'Matches', `${d.cnt}${isZh?'场':'g'}`]
+                    ].map(pwGi).join('')}</div>
+                    ${pwRecentTrendHtml}
+                </div>
+                <div class="sps-vp-col-radar">
+                    <div class="sps-pw-sec">${isZh?'各项数据':'Data Analysis'}</div>
+                    <div class="sps-pw-radar-box sps-card-section">${renderPentagonRadar([
+                        { label: isZh ? '枪法' : 'Shot', score: d.shot.toFixed(2), value: d.shot, grade: pwGradeOf(d.shot) },
+                        { label: isZh ? '狙击' : 'Snipe', score: d.snipe.toFixed(2), value: d.snipe, grade: pwGradeOf(d.snipe) },
+                        { label: isZh ? '突破' : 'Breach', score: d.breach.toFixed(2), value: d.breach, grade: pwGradeOf(d.breach) },
+                        { label: isZh ? '道具' : 'Util', score: d.prop.toFixed(2), value: d.prop, grade: pwGradeOf(d.prop) },
+                        { label: isZh ? '残局' : 'Clutch', score: d.victory.toFixed(2), value: d.victory, grade: pwGradeOf(d.victory) }
+                    ], 'pw')}</div>
+                    ${summaryHtml}
+                </div>
+            </div>
             ${pwMatchHistoryHtml(d, isZh)}
-            <div class="sps-pw-sec">${isZh?'常玩地图':'Top Maps'}</div>
-            <div class="sps-pw-maps sps-card-section">${maps}</div>
-            ${(d.hotMaps||[]).length > 5 ? `<div class="sps-pw-expand" role="button" tabindex="0" data-pw-expand="maps">▾ ${isZh ? '展开其余 ' + ((d.hotMaps||[]).length - 5) + ' 张地图' : 'Show all maps'}</div>` : ''}
-            <div class="sps-pw-sec">${isZh?'常用武器':'Top Weapons'}</div>
-            <div class="sps-pw-weps sps-card-section">${wps}</div>
-            ${(d.hotWeapons||[]).length > 5 ? `<div class="sps-pw-expand" role="button" tabindex="0" data-pw-expand="weapons">▾ ${isZh ? '展开其余 ' + ((d.hotWeapons||[]).length - 5) + ' 件武器' : 'Show all weapons'}</div>` : ''}`;
+            <div class="sps-vp-split-2col">
+                <div class="sps-vp-col-half">
+                    <div class="sps-pw-sec">${isZh?'常玩地图':'Top Maps'}</div>
+                    <div class="sps-pw-maps sps-card-section">${maps}</div>
+                    ${(d.hotMaps||[]).length > 5 ? `<div class="sps-pw-expand" role="button" tabindex="0" data-pw-expand="maps">▾ ${isZh ? '展开其余 ' + ((d.hotMaps||[]).length - 5) + ' 张地图' : 'Show all maps'}</div>` : ''}
+                </div>
+                <div class="sps-vp-col-half">
+                    <div class="sps-pw-sec">${isZh?'常用武器':'Top Weapons'}</div>
+                    <div class="sps-pw-weps sps-card-section">${wps}</div>
+                    ${(d.hotWeapons||[]).length > 5 ? `<div class="sps-pw-expand" role="button" tabindex="0" data-pw-expand="weapons">▾ ${isZh ? '展开其余 ' + ((d.hotWeapons||[]).length - 5) + ' 件武器' : 'Show all weapons'}</div>` : ''}
+                </div>
+            </div>`;
         bindPWMatchHistory(detailEl);
+        spsBindRecentTrendCard(detailEl);
+        
+        const heroEl = detailEl.parentElement && detailEl.parentElement.querySelector('.sps-vp-hero');
+        if (heroEl && (d.currentScore > 0 || ov.maxScore > 0)) {
+            const sTag = d.seasonId ? pwSeasonLabel(d.seasonId, isZh) : '';
+            const curTier = d.currentScore > 0 ? pwTierSuffix(pwSDecor(d.seasonId, d.currentScore, isZh, d.stars), isZh) : '';
+            const peakStr = ov.maxScore > 0
+                ? `${isZh ? '历史最高 ' : 'Peak '}${ov.maxScore}${pwTierSuffix(pwSDecor(ov.maxSeason, ov.maxScore, isZh, maxStars), isZh)}${maxSeasonSuffix}`
+                : '';
+            spsUpdatePlatformHeroScore(heroEl, {
+                scoreLabel: `${isZh ? '完美 ELO' : 'PW ELO'}${sTag ? ' · ' + sTag : ''}`,
+                scoreText: d.currentScore > 0 ? String(Math.round(d.currentScore)) : '',
+                rankText: curTier ? curTier.replace(/^[（(]|[）)]$/g, '') : '',
+                peakText: peakStr
+            });
+        }
 
         if (ctx && ctx.detail && ctx.steamId) {
 
@@ -2029,12 +1828,12 @@
 
                 const applySummary = ( txt) => {
                     const tagEl = detailEl.querySelector('.sps-pw-tag');
-                    if (tagEl) { tagEl.textContent = '🏷️ ' + txt; return; }
+                    if (tagEl) { tagEl.textContent = txt; return; }
                     const radar = detailEl.querySelector('.sps-pw-radar-box');
                     if (radar) {
                         const t = document.createElement('div');
                         t.className = 'sps-pw-tag';
-                        t.textContent = '🏷️ ' + txt;
+                        t.textContent = txt;
                         radar.insertAdjacentElement('afterend', t);
                     }
                 };

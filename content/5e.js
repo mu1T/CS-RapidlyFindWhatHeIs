@@ -266,42 +266,73 @@
             _f5eClearDoc();
         }
 
-        const modal = document.createElement('div');
-        const cornerVal = settings.sps_corner_style === 'sharp' ? '2px' : '12px';
-        const cStyle = (settings.sps_container_style || 'auto');
-        const panelBgCls = cStyle === 'solid' ? ' sps-pw-solid' : (cStyle === 'glass' ? ' sps-pw-glass' : '');
-        
-        const isFrameModal = (settings.sps_frame_mode || 'pip') === 'modal';
-        modal.className = 'sps-pw-modal sps-f5e-modal' + (isFrameModal ? '' : ' sps-pw-pip-mode');
-        modal.innerHTML = `<div class="sps-pw-overlay"></div>
-            <div class="sps-pw-panel${panelBgCls}" style="--sps-corner:${cornerVal};">
-                <div class="sps-pw-header"><span class="sps-pw-header-title">${txt.f5e_title}</span>
-                    <span class="sps-pw-header-actions">
-                        ${settings.sps_f5e_contact === true ? `<button type="button" class="sps-f5e-contact-dot" aria-label="${isZh ? '账号绑定信息（设置内可关）' : 'Account binding info'}"></button>` : ''}
-                        <button type="button" class="sps-frame-ctrl sps-f5e-setme" title="${isZh ? '把当前资料页设为我（比赛详情里高亮）' : 'Set current profile as me (highlight in match details)'}">★</button>
-                        <button class="sps-frame-ctrl sps-f5e-refresh" title="${isZh ? '刷新（清除缓存重新查询）' : 'Refresh (clear cache)'}">↻</button>
-                        <button class="sps-frame-ctrl sps-f5e-min" title="${isZh ? '最小化（挂起保留数据）' : 'Minimize'}">—</button>
-                        <button class="sps-frame-ctrl sps-f5e-close">&times;</button>
-                    </span></div>
-                <div class="sps-f5e-contact-bar" style="display:none;"></div>
-                <div class="sps-pw-body">
-                    ${settings.sps_f5e_search !== false ? `<div class="sps-pw-search-row">
-                        <input type="text" class="sps-pw-search-input sps-f5e-search-input" maxlength="32" placeholder="${isZh ? '输入5E昵称搜索...' : 'Search 5E nickname...'}">
-                        <button class="sps-pw-search-btn sps-f5e-search-btn">${isZh ? '搜索' : 'Search'}</button>
-                    </div>
-                    <div class="sps-pw-search-results sps-f5e-search-results" style="display:none;"></div>` : ''}
-                    <div class="sps-pw-result-area sps-f5e-result-area"><div class="sps-pw-loading">${isZh ? '📡 读取中...' : '📡 Loading...'}</div></div>
-                </div>
-            </div>`;
-        document.body.appendChild(modal);
-        
-        spsFocusWindow(modal);
-        document.dispatchEvent(new CustomEvent('sps-window-focus', { detail: { el: modal } }));
-        const panel = modal.querySelector('.sps-pw-panel');
-        panel.addEventListener('pointerdown', () => {
-            spsFocusWindow(modal);
-            document.dispatchEvent(new CustomEvent('sps-window-focus', { detail: { el: modal } }));
+        const { modal, resultArea, close: closeModal, addCleanup } = spsMountPlatformDataModal({
+            platform: '5e',
+            title: txt.f5e_title,
+            steamId: String(steamId || ''),
+            settings,
+            isZh,
+            modalExtraClass: 'sps-f5e-modal',
+            modalSelector: '.sps-f5e-modal',
+            badgeClass: 'sps-pw-badge sps-f5e-badge',
+            badgeSelector: '.sps-f5e-badge',
+            badgeText: txt.f5e_btn || '5E平台',
+            prefix: 'sps-f5e',
+            headerExtraHtml: settings.sps_f5e_contact === true
+                ? `<button type="button" class="sps-f5e-contact-dot" aria-label="${isZh ? '账号绑定信息（设置内可关）' : 'Account binding info'}"></button>`
+                : '',
+            afterHeaderHtml: '<div class="sps-f5e-contact-bar" style="display:none;"></div>',
+            setMe: {
+                cls: 'sps-f5e-setme',
+                write: (sid, cb) => spsWriteAccountId('sps_my_steamid', sid, cb),
+                read: (cb) => spsReadAccountId(['sps_my_steamid'], cb)
+            },
+            search: {
+                enabled: settings.sps_f5e_search !== false,
+                placeholder: isZh ? '输入5E昵称搜索...' : 'Search 5E nickname...',
+                maxLength: 32,
+                onSearch: (kw, searchResults, searchInput) => {
+                    if (!chrome.runtime || !chrome.runtime.id) {
+                        searchResults.style.display = 'none';
+                        searchResults.innerHTML = '';
+                        return;
+                    }
+                    searchResults.style.display = 'block';
+                    searchResults.innerHTML = `<div class="sps-pw-loading">${isZh ? '搜索中...' : 'Searching...'}</div>`;
+                    safeSendMessage({ type: 'SEARCH_F5E_USER', keyword: kw }, ( response) => {
+                        const users = response && response.success && response.data && Array.isArray(response.data.users) ? response.data.users : [];
+                        if (!users.length) {
+                            searchResults.innerHTML = `<div class="sps-pw-error">${isZh ? '未找到玩家' : 'No players found'}</div>`;
+                            return;
+                        }
+                        searchResults.innerHTML = users.map(( u) =>
+                            `<div class="sps-pw-search-item sps-f5e-search-item" data-domain="${esc(u.domain)}">
+                                <span class="sps-f5e-si-name">${esc(u.username)}</span><span class="sps-f5e-si-domain">${esc(u.domain)}</span>
+                            </div>`).join('');
+                        searchResults.querySelectorAll('.sps-f5e-search-item').forEach(( item) => {
+                            item.addEventListener('click', () => {
+                                searchResults.style.display = 'none';
+                                searchResults.innerHTML = '';
+                                searchInput.value = '';
+                                fetchAndRender(String(item.dataset.domain || ''), { byDomain: true });
+                            });
+                        });
+                    }, 20000);
+                }
+            },
+            onDoc: _f5eOnDoc,
+            clearDoc: _f5eClearDoc,
+            onRefresh: (done) => {
+                safeSendMessage({ type: 'CLEAR_F5E_CACHE', steamId: activeSid }, () => {
+                    done();
+                    fetchAndRender(activeSid);
+                });
+            },
+            onRuntimeMessage: (msg) => { onRuntimeMessage(msg); },
+            onClose: () => { _f5eActiveClose = null; }
         });
+        addCleanup(() => { if (_f5eGateTimer) { clearTimeout(_f5eGateTimer); _f5eGateTimer = null; } });
+        _f5eActiveClose = closeModal;
 
         const contactDot = modal.querySelector('.sps-f5e-contact-dot');
         const contactBar =  (modal.querySelector('.sps-f5e-contact-bar'));
@@ -315,186 +346,18 @@
                 if (!open || fetched) return;
                 fetched = true;
                 contactBar.textContent = isZh ? '读取中…' : 'Loading…';
-
                 const ov = overview || null;
                 safeSendMessage({ type: 'FETCH_F5E_CONTACT', steamId: activeSid || steamId,
                     uuid: (ov && ov.uuid) || '', domain: activeDomain || (ov && ov.domain) || '' }, ( res) => {
                     if (!contactBar.isConnected) return;
                     const d = res && res.success ? res.data : null;
-                    if (!d) { contactBar.textContent = txt.f5e_contact_fail; fetched = false; return; }   
-                    
+                    if (!d) { contactBar.textContent = txt.f5e_contact_fail; fetched = false; return; }
                     if (d.deny) { contactBar.textContent = txt.f5e_contact_deny; return; }
                     if (d.disabled) { contactBar.textContent = txt.f5e_contact_off; fetched = false; return; }
                     if (!d.mobile && !d.email) { contactBar.textContent = txt.f5e_contact_none; fetched = false; return; }
                     contactBar.textContent = `${txt.f5e_contact_mobile} ${d.mobile || txt.f5e_contact_none} · ${txt.f5e_contact_email} ${d.email || txt.f5e_contact_none}`;
                 }, 12000);
             });
-        }
-
-        const setmeBtn = modal.querySelector('.sps-f5e-setme');
-        if (setmeBtn) {
-            setmeBtn.addEventListener('click', ( e) => {
-                e.stopPropagation();
-                const sid = String(steamId || '');
-                if (!/^7656\d{13}$/.test(sid)) {
-                    setmeBtn.title = isZh ? '当前资料页 SteamID 无效' : 'Invalid SteamID';
-                    return;
-                }
-
-                spsWriteAccountId('sps_my_steamid', sid, ( ok) => {
-                    setmeBtn.classList.toggle('on', ok);
-                    setmeBtn.title = ok ? (isZh ? '已设为我：' + sid : 'Set as me: ' + sid) : (isZh ? '设置失败（存储未生效）' : 'Failed (not stored)');
-                });
-            });
-            spsReadAccountId(['sps_my_steamid'], ( sid) => {
-                if (!modal.isConnected || !sid) return;
-                if (sid === String(steamId || '')) {
-                    setmeBtn.classList.add('on');
-                    setmeBtn.title = isZh ? '已设为我：' + sid : 'Set as me: ' + sid;
-                } else {
-                    setmeBtn.title = isZh ? '当前设为我：' + sid + '（点此改为本页）' : 'Me: ' + sid + ' (click to change)';
-                }
-            });
-        }
-
-        const header = modal.querySelector('.sps-pw-header');
-        const F5E_MIN_W = 360, F5E_MIN_H = 240, F5E_DEF_W = 560;
-        if (window.innerWidth < F5E_DEF_W + 8) {
-            panel.style.width = Math.max(80, window.innerWidth - 8) + 'px';
-        }
-        const disposeResize = spsBindResize({ target:  (panel), min: { w: F5E_MIN_W, h: F5E_MIN_H } });
-        let isDragging = false, startX = 0, startY = 0, origX = 0, origY = 0;
-        header.style.cursor = 'grab';
-        header.addEventListener('mousedown', ( e) => {
-            if (e.target.closest('.sps-f5e-close') || e.target.closest('.sps-f5e-refresh') || e.target.closest('.sps-f5e-min') || e.target.closest('.sps-f5e-contact-dot') || e.target.closest('.sps-f5e-setme')) return;
-            isDragging = true;
-            const rect = panel.getBoundingClientRect();
-            startX = e.clientX; startY = e.clientY;
-            origX = rect.left; origY = rect.top;
-            header.style.cursor = 'grabbing';
-            panel.style.position = 'fixed';
-            panel.style.left = origX + 'px';
-            panel.style.top = origY + 'px';
-            panel.style.margin = '0';
-            e.preventDefault();
-        });
-        _f5eOnDoc('mousemove', ( e) => {
-            if (!isDragging) return;
-
-            const pos = spsClampPanelPos( (panel),
-                origX + e.clientX - startX, origY + e.clientY - startY);
-            panel.style.left = pos.left + 'px';
-            panel.style.top = pos.top + 'px';
-        });
-        _f5eOnDoc('mouseup', () => {
-            if (isDragging) {
-                isDragging = false;
-                header.style.cursor = 'grab';
-            }
-        });
-
-        const cleanupFns = [];
-        
-        cleanupFns.push(disposeResize);
-        const f5eRuntimeListener = ( msg) => { onRuntimeMessage(msg); };
-        chrome.runtime.onMessage.addListener(f5eRuntimeListener);
-        cleanupFns.push(() => chrome.runtime.onMessage.removeListener(f5eRuntimeListener));
-
-        const closeModal = () => {
-            spsUnregisterWindow(modal);
-            for (const fn of cleanupFns.splice(0)) { try { fn(); } catch (e) {  } }
-            _f5eActiveClose = null;
-            modal.remove();
-            _f5eClearDoc();
-
-            try { spsCloseModeFilterPop(); } catch (e) {  }
-            const badge = document.querySelector('.sps-f5e-badge');
-            if (badge) { badge.remove(); layoutBadges(); }
-        };
-        _f5eActiveClose = closeModal;
-        modal.querySelector('.sps-f5e-close').addEventListener('click', closeModal);
-        modal.querySelector('.sps-pw-overlay').addEventListener('click', () => {
-            const badge = document.querySelector('.sps-f5e-badge');
-            if (badge) { modal.style.display = 'none'; }
-            else closeModal();
-        });
-        modal.querySelector('.sps-f5e-min').addEventListener('click', () => {
-            modal.style.display = 'none';
-            let badge = document.querySelector('.sps-f5e-badge');
-            if (!badge) {
-                badge = document.createElement('button');
-                badge.className = 'sps-pw-badge sps-f5e-badge';   
-                document.body.appendChild(badge);
-                badge.addEventListener('click', () => {
-                    const m = document.querySelector('.sps-f5e-modal');
-                    if (m) {
-                        m.style.display = 'flex';
-                        spsFocusWindow(m);
-                        document.dispatchEvent(new CustomEvent('sps-window-focus', { detail: { el: m } }));
-                    }
-                    hideBadgeAt(badge);
-                });
-            }
-            badge.textContent = txt.f5e_btn || '5E平台';
-            showBadgeAt(badge);
-        });
-
-        const resultArea = modal.querySelector('.sps-f5e-result-area');
-        modal.querySelector('.sps-f5e-refresh').addEventListener('click', () => {
-            const btn = modal.querySelector('.sps-f5e-refresh');
-            btn.classList.add('spinning');
-            safeSendMessage({ type: 'CLEAR_F5E_CACHE', steamId: activeSid }, () => {
-                setTimeout(() => btn.classList.remove('spinning'), 600);
-                fetchAndRender(activeSid);
-            });
-        });
-
-        if (settings.sps_f5e_search !== false) {
-            const searchInput = modal.querySelector('.sps-f5e-search-input');
-            const searchBtn = modal.querySelector('.sps-f5e-search-btn');
-            const searchResults = modal.querySelector('.sps-f5e-search-results');
-            let searchTimer = null;
-            function doSearch() {
-                const kw = String(searchInput.value || '').trim();
-                if (!kw || !chrome.runtime || !chrome.runtime.id) {
-                    searchResults.style.display = 'none';
-                    searchResults.innerHTML = '';
-                    return;
-                }
-                searchResults.style.display = 'block';
-                searchResults.innerHTML = `<div class="sps-pw-loading">${isZh ? '🔍 搜索中...' : '🔍 Searching...'}</div>`;
-                safeSendMessage({ type: 'SEARCH_F5E_USER', keyword: kw }, ( response) => {
-                    const users = response && response.success && response.data && Array.isArray(response.data.users) ? response.data.users : [];
-                    if (!users.length) {
-                        searchResults.innerHTML = `<div class="sps-pw-error">${isZh ? '未找到玩家' : 'No players found'}</div>`;
-                        return;
-                    }
-                    searchResults.innerHTML = users.map(( u) =>
-                        `<div class="sps-pw-search-item sps-f5e-search-item" data-domain="${esc(u.domain)}">
-                            <span class="sps-f5e-si-name">${esc(u.username)}</span><span class="sps-f5e-si-domain">${esc(u.domain)}</span>
-                        </div>`).join('');
-                    searchResults.querySelectorAll('.sps-f5e-search-item').forEach(item => {
-                        item.addEventListener('click', () => {
-                            searchResults.style.display = 'none';
-                            searchResults.innerHTML = '';
-                            searchInput.value = '';
-                            fetchAndRender(String(item.dataset.domain || ''), { byDomain: true });
-                        });
-                    });
-                }, 20000);
-            }
-            searchInput.addEventListener('input', () => {
-                clearTimeout(searchTimer);
-                const kw = searchInput.value.trim();
-                if (!kw) {
-                    searchResults.style.display = 'none';
-                    searchResults.innerHTML = '';
-                    return;
-                }
-                searchTimer = setTimeout(doSearch, 500);
-            });
-            searchBtn.addEventListener('click', doSearch);
-            searchInput.addEventListener('keydown', ( e) => { if (e.key === 'Enter') { clearTimeout(searchTimer); doSearch(); } });
         }
 
         let activeSid = steamId;
@@ -520,7 +383,7 @@
             });
             const detailEl = resultArea.querySelector('.sps-f5e-detail');
             if (!detailEl) return;
-            detailEl.innerHTML = `<div class="sps-pw-loading">${isZh ? '📡 读取中...' : '📡 Loading...'}</div>`;
+            detailEl.innerHTML = `<div class="sps-pw-loading">${isZh ? '读取中...' : 'Loading...'}</div>`;
             const myReq = ++_seasonReq;
 
             const sWin = (overview.seasonList || []).find(( x) => x.season === seasonId) || null;
@@ -533,7 +396,7 @@
                     bindF5eMatchHistory(detailEl);   
                     bindF5eAdvancedLoader(detailEl, overview, String(resp.data.season || seasonId), activeSid, isZh, (overview.__advData = overview.__advData || new Map()));   
                 } else {
-                    detailEl.innerHTML = `<div class="sps-pw-error">❌ ${resp?.data?.error || (isZh ? '查询失败' : 'failed')}</div>`;
+                    detailEl.innerHTML = `<div class="sps-pw-error">${resp?.data?.error || (isZh ? '查询失败' : 'failed')}</div>`;
                 }
             });
         }
@@ -547,7 +410,7 @@
             else { activeSid = key; activeDomain = ''; }
             const myReq = ++_overviewReq;
             if (!keepLayout) {
-                resultArea.innerHTML = `<div class="sps-pw-loading">${isZh ? '📡 读取中...' : '📡 Loading...'}</div>`;
+                resultArea.innerHTML = `<div class="sps-pw-loading">${isZh ? '读取中...' : 'Loading...'}</div>`;
             }
             safeSendMessage({ type: 'FETCH_F5E_STATS', steamId: activeSid, domain: activeDomain || undefined }, ( response) => {
                 if (myReq !== _overviewReq) return;   
@@ -557,7 +420,7 @@
                     addDebugLog('f5e', `overview error=${(d && d.error) || 'unknown'} key=${key}`);
                     if (keepLayout && overview) {
                         const gateEl = resultArea.querySelector('.sps-pw-chart-gate');
-                        if (gateEl) gateEl.textContent = isZh ? '⚠️ 历史赛季统计加载失败（点右上角 ↻ 重试）' : '⚠️ Season history failed (click ↻ to retry)';
+                        if (gateEl) gateEl.textContent = isZh ? '历史赛季统计加载失败（点右上角 ↻ 重试）' : 'Season history failed (click ↻ to retry)';
                         return;
                     }
                     renderF5eError(resultArea, isZh, d && d.error ? d.error : 'NETWORK_ERROR');
@@ -575,7 +438,7 @@
                             _f5ePendingPhase2 = null;
                             addDebugLog('f5e', `phase2 gate timeout twice, give up key=${phaseKey}`);
                             const gate = resultArea.querySelector('.sps-pw-chart-gate');
-                            if (gate) gate.textContent = isZh ? '⚠️ 历史赛季统计加载失败（点右上角 ↻ 重试）' : '⚠️ Season history failed (click ↻ to retry)';
+                            if (gate) gate.textContent = isZh ? '历史赛季统计加载失败（点右上角 ↻ 重试）' : 'Season history failed (click ↻ to retry)';
                             return;
                         }
                         _f5ePendingPhase2 = null;
@@ -622,7 +485,7 @@
                 if (msg.data.error) {
                     addDebugLog('f5e', `phase2 error=${msg.data.error} key=${msg.key}`);
                     const gate = resultArea.querySelector('.sps-pw-chart-gate');
-                    if (gate) gate.textContent = isZh ? '⚠️ 历史赛季统计加载失败' : '⚠️ Season history failed';
+                    if (gate) gate.textContent = isZh ? '历史赛季统计加载失败' : 'Season history failed';
                     return;
                 }
                 
@@ -647,14 +510,14 @@
 
     function renderF5eError(area, isZh, code) {
         const ZH = {
-            NOT_BINDDED: '❌ 未查询到该 SteamID 绑定的 5E 账号（未注册 5E 或未绑定 Steam）',
-            RESOLVE_FAILED: '❌ 5E 账号解析失败（平台接口波动，稍后重试）',
-            NETWORK_ERROR: '📡 5E 平台请求失败（网络波动，稍后重试）'
+            NOT_BINDDED: '未查询到该 SteamID 绑定的 5E 账号（未注册 5E 或未绑定 Steam）',
+            RESOLVE_FAILED: '5E 账号解析失败（平台接口波动，稍后重试）',
+            NETWORK_ERROR: '5E 平台请求失败（网络波动，稍后重试）'
         };
         const EN = {
-            NOT_BINDDED: '❌ No 5E account bound to this SteamID',
-            RESOLVE_FAILED: '❌ 5E account resolve failed (platform hiccup, retry later)',
-            NETWORK_ERROR: '📡 5E request failed (network hiccup, retry later)'
+            NOT_BINDDED: 'No 5E account bound to this SteamID',
+            RESOLVE_FAILED: '5E account resolve failed (platform hiccup, retry later)',
+            NETWORK_ERROR: '5E request failed (network hiccup, retry later)'
         };
         area.innerHTML = `<div class="sps-pw-error">${isZh ? (ZH[code] || ZH.NETWORK_ERROR) : (EN[code] || EN.NETWORK_ERROR)}</div>`;
     }
@@ -699,50 +562,47 @@
             ? `<div class="sps-pw-chart-gate">${phase2 ? (isZh ? '历史赛季统计加载中…' : 'Loading season history…') : (isZh ? '暂无赛季数据' : 'No season data')}</div>`
             : renderF5eSeasonChart(seasonList, isZh, area._spsTrendPage, peak.season);
 
+        const curElo = d.elo > 0 ? String(Math.round(d.elo)) : '';
+        const curSObj = seasonList.find(( s) => s && s.current) || seasonList[0] || null;
+        const curSTag = curSObj && curSObj.season ? f5eSeasonLabel(curSObj.season) : '';
+        const curRank = d.rank > 0 ? '#' + Number(d.rank).toLocaleString() : '';
+        const peakText = (peak && peak.elo > 0) ? `${isZh ? '历史最高 ' : 'Peak '}${Math.round(peak.elo)}${peak.season ? ' · ' + f5eSeasonLabel(peak.season) : ''}` : '';
+        const heroHtml = spsRenderPlatformHeroHtml({
+            platform: '5e',
+            avatarUrl: avatarUrl ? esc(avatarUrl) : '',
+            nameHtml: esc(d.username || ''),
+            banBadgeHtml: banBadge,
+            subHtml: `${isZh ? '5E 对战平台' : '5E Platform'}${creditLine ? ` · ${creditLine}` : ''}`,
+            scoreText: curElo,
+            scoreLabel: curElo ? `5E ELO${curSTag ? ' · ' + curSTag : ''}` : '',
+            rankText: curRank,
+            peakText: peakText
+        });
         area.innerHTML = `
-            <div class="sps-panel-hero sps-pw-player">
-                <div class="sps-panel-hero-user">
-                    ${avatarUrl ? `<img class="sps-panel-hero-ava sps-pw-avatar" src="${esc(avatarUrl)}" alt="" referrerpolicy="no-referrer">` : ''}
-                    <div class="sps-panel-hero-meta sps-pw-player-info">
-                        <div class="sps-panel-hero-name sps-pw-player-name">${esc(d.username || '')}${banBadge}</div>
-                        <div class="sps-panel-hero-sub">${isZh ? '5E 对战平台' : '5E Platform'}${creditLine ? ` · ${creditLine}` : ''}</div>
-                    </div>
-                </div>
+            <div class="sps-vp-top-bar">
+                ${heroHtml}
+                ${items ? `<div class="sps-pw-drawer sps-f5e-drawer sps-vp-top-drawer">
+                    <button class="sps-pw-drawer-btn"><span class="sps-pw-drawer-cur sps-f5e-drawer-cur">${isZh ? '选择赛季' : 'Select season'}</span><span class="sps-pw-drawer-arrow">▾</span></button>
+                    <div class="sps-pw-drawer-panel">${items}</div>
+                </div>` : (phase2 ? `<div class="sps-pw-chart-gate sps-f5e-drawer-skel">${isZh ? '历史赛季统计加载中…' : 'Loading season history…'}</div>` : '')}
             </div>
-            ${items ? `<div class="sps-pw-drawer sps-f5e-drawer">
-                <button class="sps-pw-drawer-btn"><span class="sps-pw-drawer-cur sps-f5e-drawer-cur">${isZh ? '选择赛季' : 'Select season'}</span><span class="sps-pw-drawer-arrow">▾</span></button>
-                <div class="sps-pw-drawer-panel">${items}</div>
-            </div>` : (phase2 ? `<div class="sps-pw-chart-gate sps-f5e-drawer-skel">${isZh ? '历史赛季统计加载中…' : 'Loading season history…'}</div>` : '')}
             ${f5eBanHistoryHtml(banData, isZh)}
             <div class="sps-f5e-detail"><div class="sps-pw-loading">${isZh ? '读取中...' : 'Loading...'}</div></div>
             ${chartHtml ? `<div class="sps-pw-sec">${isZh ? '赛季 ELO 趋势' : 'Season Trend'}</div><div class="sps-card-section">${chartHtml}</div>` : ''}`;
 
-        const drawer = area.querySelector('.sps-f5e-drawer');
-        if (drawer) {
-            const btn = drawer.querySelector('.sps-pw-drawer-btn');
-            btn.addEventListener('click', ( e) => {
-                e.stopPropagation();
-                drawer.classList.toggle('open');
-            });
-            drawer.querySelectorAll('.sps-f5e-drawer-item').forEach(item => {
-                item.addEventListener('click', () => {
-                    selectSeason(String(item.dataset.season || ''));
-                    drawer.classList.remove('open');
-                });
-            });
-            const docCloser = ( e) => {
-                if (drawer.classList.contains('open') && !drawer.contains(e.target)) {
-                    drawer.classList.remove('open');
+        spsBindPlatformSeasonDrawer(area, {
+            drawerSelector: '.sps-f5e-drawer',
+            itemSelector: '.sps-f5e-drawer-item',
+            onSelect: selectSeason,
+            registerDocClick: (docCloser) => {
+                if (_f5eLastDrawerCloser) {
+                    document.removeEventListener('click', _f5eLastDrawerCloser);
+                    _f5eDocListeners = _f5eDocListeners.filter((p) => !(p[0] === 'click' && p[1] === _f5eLastDrawerCloser));
                 }
-            };
-            
-            if (_f5eLastDrawerCloser) {
-                document.removeEventListener('click', _f5eLastDrawerCloser);
-                _f5eDocListeners = _f5eDocListeners.filter((p) => !(p[0] === 'click' && p[1] === _f5eLastDrawerCloser));
+                _f5eLastDrawerCloser = docCloser;
+                _f5eOnDoc('click', docCloser);
             }
-            _f5eLastDrawerCloser = docCloser;
-            _f5eOnDoc('click', docCloser);
-        }
+        });
 
         bindF5eChartTip(area, selectSeason);
         bindTrendNav(area);
@@ -885,73 +745,15 @@
     }
 
     function bindF5eChartTip(body, selectSeason) {
-        ( (body)).__f5eTipTier = '';   
-        const svg =  (body.querySelector('.sps-f5e-chart'));
-        if (!svg) return;
-        const NS = 'http://www.w3.org/2000/svg';
-        const tipG = document.createElementNS(NS, 'g');
-        tipG.setAttribute('style', 'display:none; pointer-events:none;');
-        svg.appendChild(tipG);
-        const showTip = (x, y, label, score, meta) => {
-            tipG.innerHTML = '';
-            const rect = document.createElementNS(NS, 'rect');
-            rect.setAttribute('rx', '4');
-            rect.setAttribute('y', '2');
-            rect.setAttribute('height', '18');
-            rect.setAttribute('fill', 'rgba(12,16,22,0.95)');
-            rect.setAttribute('stroke', 'rgba(102,192,244,0.35)');
-            const t = document.createElementNS(NS, 'text');
-            t.setAttribute('x', '8');
-            t.setAttribute('y', '15');
-            t.setAttribute('font-size', '10');
-            t.setAttribute('fill', '#e9ebee');
-            const t1 = document.createElementNS(NS, 'tspan');
-            t1.setAttribute('fill', '#66c0f4');
-            t1.textContent = label;
-            t.appendChild(t1);
-            const tier = ( (body)).__f5eTipTier || '';
-            t.appendChild(document.createTextNode(` ${score}${tier ? '（' + tier + '）' : ''}${meta ? ` · ${meta}` : ''}`));
-            tipG.appendChild(rect);
-            tipG.appendChild(t);
-            const w = t.getComputedTextLength();
-            const tipW = w + 14;
-            const tipH = 24;
-            const vb = ( (svg)).viewBox.baseVal;
-            let tx = x + 10, ty = y - 12;
-            if (tx + tipW > vb.width - 2) tx = x - tipW - 10;
-            if (tx < 2) tx = 2;
-            if (ty < 2) ty = y + 14;
-            if (ty + tipH > vb.height - 2) ty = vb.height - tipH - 2;
-            rect.setAttribute('width', String(tipW));
-            tipG.setAttribute('transform', `translate(${tx.toFixed(1)}, ${ty.toFixed(1)})`);
-            tipG.style.display = 'block';
-        };
-        const clearHover = () => {
-            svg.querySelectorAll('circle.dot.sps-dot-hover, text.num.sps-dot-hover').forEach(el => el.classList.remove('sps-dot-hover'));
-        };
-        svg.addEventListener('mousemove', ( e) => {
-            const c = e.target.closest('circle[data-label], text.num[data-label]');
-            clearHover();
-            if (!c) { tipG.style.display = 'none'; return; }
-            ( (body)).__f5eTipTier = c.dataset.tier || '';   
-            
-            const seasonSel = (window.CSS && CSS.escape) ? CSS.escape(String(c.dataset.season || '')) : '';
-            const dot = seasonSel ? svg.querySelector(`circle.dot[data-season="${seasonSel}"]`) : null;
-            if (dot) dot.classList.add('sps-dot-hover');
-            const num = seasonSel ? svg.querySelector(`text.num[data-season="${seasonSel}"]`) : null;
-            if (num) num.classList.add('sps-dot-hover');
-            const pt = ( (svg)).createSVGPoint();
-            pt.x = e.clientX; pt.y = e.clientY;
-            const ctm = ( (svg)).getScreenCTM();
-            if (ctm) {
-                const loc = pt.matrixTransform(ctm.inverse());
-                showTip(loc.x, loc.y, c.dataset.label, c.dataset.score, c.dataset.meta);
+        spsBindPlatformChartTip(body, {
+            svgSelector: '.sps-f5e-chart',
+            selectSeason: selectSeason,
+            formatText: (c) => {
+                const score = (c && c.dataset && c.dataset.score) || '';
+                const tier = (c && c.dataset && c.dataset.tier) || '';
+                const meta = (c && c.dataset && c.dataset.meta) || '';
+                return ` ${score}${tier ? '（' + tier + '）' : ''}${meta ? ` · ${meta}` : ''}`;
             }
-        });
-        svg.addEventListener('mouseleave', () => { tipG.style.display = 'none'; clearHover(); });
-        svg.addEventListener('click', ( e) => {
-            const c = e.target.closest('circle[data-season], text.num[data-season]');
-            if (c && c.dataset.season && typeof selectSeason === 'function') selectSeason(String(c.dataset.season));
         });
     }
 
@@ -1005,7 +807,7 @@
             : (cur === (ov.currentSeason || '') && ov.advanced && String(ov.advanced.season || '') === cur ? ov.advanced : undefined);
         if (adv) return renderF5eAdvancedHtml(adv, isZh);
         
-        return `<div class="sps-f5e-adv sps-f5e-adv-load" data-adv-season="${esc(cur)}" aria-busy="true">📡 ${isZh ? '读取中...' : 'Loading...'}</div>`;
+        return `<div class="sps-f5e-adv sps-f5e-adv-load" data-adv-season="${esc(cur)}" aria-busy="true">${isZh ? '读取中...' : 'Loading...'}</div>`;
     }
 
     function bindF5eAdvancedLoader(detailEl, ov, seasonId, steamId, isZh, advData) {
@@ -1076,7 +878,7 @@
         return `<div class="sps-pw-sec">${isZh ? '各项数据' : 'Ability Analysis'}</div>
             <div class="sps-f5e-adv sps-card-section">
                 ${radarWrap}
-                ${roleLine ? `<div class="sps-f5e-adv-role">🎖️ ${roleLine}</div>` : ''}
+                ${roleLine ? `<div class="sps-f5e-adv-role">${roleLine}</div>` : ''}
                 ${adv.gameCnt > 0 ? `<div class="sps-f5e-adv-note">${esc(isZh ? `基于 ${adv.gameCnt} 场样本` : 'Based on ' + adv.gameCnt + ' matches')}${adv.roleDesc ? ' · ' + esc(String(adv.roleDesc)) : ''}</div>` : ''}
             </div>`;
     }
@@ -1239,27 +1041,34 @@
         const kdVal = kdOfficial ? f5eNum(ov.seasonKd) : f5eNum(sd.kd);
         const kdCnt = kdOfficial ? (f5eNum(ov.seasonMatches) || f5eNum(sd.matches)) : f5eNum(sd.kdCnt);
         const kdCell = kdVal > 0 ? kdVal.toFixed(2) + f5eKdNoteHtml(kdCnt, isZh) : '-';
-        detailEl.innerHTML = `<div class="sps-pw-sec">${isZh ? '用户信息' : 'Info'}</div>
-            <div class="sps-pw-grid sps-pw-grid-3col sps-card-section">${[
-                [isZh ? '玩家' : 'Player', esc(ov.username || '')],
-                [isZh ? '赛季' : 'Season', sd.season ? esc(f5eSeasonLabel(sd.season)) : '-'],
-                [isZh ? '场次/胜率' : 'Matches/W%', `${sd.matches}${isZh ? '场' : 'g'} / ${total.toFixed(1)}%`],
-                [eloLabel, sd.elo > 0 ? `<span class="sps-rank-pill">${Number(sd.elo).toFixed(0)}${tier ? '（' + tier + '）' : (unranked ? (isZh ? '（未定级）' : ' (unranked)') : '')}</span>` : '-'],
-                [isZh ? '历史最高' : 'All-Time High', maxEloText ? `<span class="sps-gold-pill">${maxEloText}</span>` : '-'],
-                rankRow
-            ].map(gi).join('')}</div>
-            ${recent5Html}
-            <div class="sps-pw-sec">${isZh ? '数据表现' : 'Stats'}</div>
-            <div class="sps-pw-grid sps-pw-grid-3col sps-card-section">${[
-                ['Rating', sd.rating > 0 ? `<span class="${sd.rating >= 1.2 ? 'sps-val-hi' : (sd.rating >= 1.0 ? 'sps-val-mid' : '')}">${sd.rating.toFixed(2)}</span>` : '-'],
-                ['ADR', sd.adr > 0 ? `<span class="${sd.adr >= 85 ? 'sps-val-hi' : (sd.adr >= 75 ? 'sps-val-mid' : '')}">${sd.adr.toFixed(1)}</span>` : '-'],
-                
-                [isZh ? 'K/D' : 'K/D', `<span data-f5e-kd="1">${kdCell}</span>`],
-                ['RWS', sd.rws > 0 ? sd.rws.toFixed(1) : '-'],
-                [isZh ? '爆头率' : 'HS%', sd.hs > 0 ? sd.hs.toFixed(1) + '%' : '-'],
-                [ssLabel, ssValue]
-            ].map(gi).join('')}</div>
-            ${`<div class="sps-f5e-adv-host">${renderF5eAdvancedSection(ov, sd.season, isZh, (ov.__advData = ov.__advData || new Map()))}</div>`}
+        const wrCls = total >= 55 ? 'sps-val-hi' : '';
+        const f5eTrendPts = matches.slice(0, 15).reverse().map(( m) => ({
+            rating: f5eNum(m.rating2 || m.rating),
+            score: f5eNum(m.afterElo || m.elo),
+            win: typeof m.isWin === 'boolean' ? m.isWin : null,
+            label: [m.date, m.mapName || m.map].filter(Boolean).join(' ')
+        }));
+        const f5eRecentTrendHtml = spsRenderRecentTrendCardHtml(f5eTrendPts, { platform: '5e', isZh: isZh });
+        detailEl.innerHTML = `<div class="sps-vp-split-main">
+                <div class="sps-vp-col-stats">
+                    <div class="sps-pw-sec">${isZh ? '数据表现' : 'Stats'}</div>
+                    <div class="sps-pw-grid sps-pw-grid-3col sps-vp-kpi-grid sps-card-section">${[
+                        ['Rating', sd.rating > 0 ? `<span class="${sd.rating >= 1.2 ? 'sps-val-hi' : (sd.rating >= 1.0 ? 'sps-val-mid' : '')}">${sd.rating.toFixed(2)}</span>` : '-'],
+                        ['ADR', sd.adr > 0 ? `<span class="${sd.adr >= 85 ? 'sps-val-hi' : (sd.adr >= 75 ? 'sps-val-mid' : '')}">${sd.adr.toFixed(1)}</span>` : '-'],
+                        [isZh ? 'K/D' : 'K/D', `<span data-f5e-kd="1">${kdCell}</span>`],
+                        [isZh ? '胜率' : 'Win%', `<span class="${wrCls}">${total.toFixed(1)}%</span>`],
+                        ['RWS', sd.rws > 0 ? sd.rws.toFixed(1) : '-'],
+                        [isZh ? '爆头率' : 'HS%', sd.hs > 0 ? sd.hs.toFixed(1) + '%' : '-'],
+                        [ssLabel, ssValue],
+                        [isZh ? '场次' : 'Matches', `${sd.matches}${isZh ? '场' : 'g'}`]
+                    ].map(gi).join('')}</div>
+                    ${f5eRecentTrendHtml}
+                    ${recent5Html}
+                </div>
+                <div class="sps-vp-col-radar">
+                    ${`<div class="sps-f5e-adv-host">${renderF5eAdvancedSection(ov, sd.season, isZh, (ov.__advData = ov.__advData || new Map()))}</div>`}
+                </div>
+            </div>
             ${(matches.length || morePagesMaybe) ? `<div class="sps-pw-mh-wrap"${tableAutoWalk ? ' data-f5e-auto="1"' : ''}>
                 <div class="sps-pw-sec sps-pw-mh-toggle">${isZh ? esc(f5eSeasonLabel(sd.season)) + ' 比赛记录' : 'Match Records (' + esc(f5eSeasonLabel(sd.season)) + ')'}<i class="sps-pw-mh-sum">${esc(mhSumHtml)}</i><i class="sps-pw-mh-arrow">▾</i></div>
                 <div class="sps-pw-mh-body" style="display:none;">
@@ -1267,15 +1076,21 @@
                     <div class="sps-pw-mh-rows">${noCoreNote}${matchRows || '<div class="sps-pw-na">—</div>'}</div>
                     ${matches.length >= 25 || (sd.recentMatchesRaw || 0) >= 25 ? `<div class="sps-pw-mh-more" role="button" tabindex="0" data-f5e-more="1">▾ ${isZh ? '加载更多（每次 25 场）' : 'Load more (25)'}</div>` : ''}
             </div>` : ''}
-            <div class="sps-pw-sec">${isZh ? '常玩地图' : 'Top Maps (top 5)'}</div>
-            <div class="sps-pw-maps sps-card-section">${(sd.maps || []).slice(0, 5).map(( mp,  i) =>
-                `<div class="sps-pw-map"><span class="sps-pw-map-num">${i + 1}.</span> ${esc(mp.map) || '?'} — ${mp.cnt}${isZh ? '场' : 'g'} ${mp.winRate.toFixed(1)}% ADR:${mp.adr.toFixed(1)} Rat:${mp.rating.toFixed(2)}
-                <div class="sps-bar-wrap"><div class="sps-bar-fill" style="width:${Math.min(100, Math.max(0, mp.winRate))}%;"></div></div></div>`).join('') || '<div class="sps-pw-na">—</div>'}</div>
-            <div class="sps-pw-sec">${isZh ? '常用武器' : 'Top Weapons (top 5)'}</div>
-            <div class="sps-pw-weps sps-card-section">${(sd.weapons || []).slice(0, 5).map(( w,  i) =>
-                `<div class="sps-pw-wep"><div class="sps-pw-wep-name">${i + 1}. ${esc(w.weapon) || '?'}</div>
-                <div class="sps-pw-wep-stats">击杀:${w.kills || 0} 爆头:${w.hs.toFixed(1)}%</div>
-                <div class="sps-bar-wrap"><div class="sps-bar-fill" style="width:${Math.min(100, Math.max(0, w.hs))}%;"></div></div></div>`).join('') || '<div class="sps-pw-na">—</div>'}</div>`;
+            <div class="sps-vp-split-2col">
+                <div class="sps-vp-col-half">
+                    <div class="sps-pw-sec">${isZh ? '常玩地图' : 'Top Maps (top 5)'}</div>
+                    <div class="sps-pw-maps sps-card-section">${(sd.maps || []).slice(0, 5).map(( mp,  i) =>
+                        `<div class="sps-pw-map"><span class="sps-pw-map-num">${i + 1}.</span> ${esc(mp.map) || '?'} — ${mp.cnt}${isZh ? '场' : 'g'} ${mp.winRate.toFixed(1)}% ADR:${mp.adr.toFixed(1)} Rat:${mp.rating.toFixed(2)}
+                        <div class="sps-bar-wrap"><div class="sps-bar-fill" style="width:${Math.min(100, Math.max(0, mp.winRate))}%;"></div></div></div>`).join('') || '<div class="sps-pw-na">—</div>'}</div>
+                </div>
+                <div class="sps-vp-col-half">
+                    <div class="sps-pw-sec">${isZh ? '常用武器' : 'Top Weapons (top 5)'}</div>
+                    <div class="sps-pw-weps sps-card-section">${(sd.weapons || []).slice(0, 5).map(( w,  i) =>
+                        `<div class="sps-pw-wep"><div class="sps-pw-wep-name">${i + 1}. ${esc(w.weapon) || '?'}</div>
+                        <div class="sps-pw-wep-stats">击杀:${w.kills || 0} 爆头:${w.hs.toFixed(1)}%</div>
+                        <div class="sps-bar-wrap"><div class="sps-bar-fill" style="width:${Math.min(100, Math.max(0, w.hs))}%;"></div></div></div>`).join('') || '<div class="sps-pw-na">—</div>'}</div>
+                </div>
+            </div>`;
 
         detailEl._f5eRecent5Sink = ( rows) => {
             const el = detailEl.querySelector('.sps-f5e-recent5');
@@ -1288,6 +1103,20 @@
             if (cur.length) el.textContent = cur.join(' ← ');
         };
         bindF5eDetail(detailEl, ov, String(sd.season || ''), isZh);
+        spsBindRecentTrendCard(detailEl);
+        
+        const f5eHeroEl = detailEl.parentElement && detailEl.parentElement.querySelector('.sps-vp-hero');
+        if (f5eHeroEl && sd.elo > 0) {
+            const sTag = sd.season ? f5eSeasonLabel(sd.season) : '';
+            const rVal = isCurrent && ov.rank > 0 ? '#' + Number(ov.rank).toLocaleString() : '';
+            const pkStr = maxEloText ? `${isZh ? '历史最高 ' : 'Peak '}${maxEloText}` : '';
+            spsUpdatePlatformHeroScore(f5eHeroEl, {
+                scoreLabel: `5E ELO${sTag ? ' · ' + sTag : ''}`,
+                scoreText: String(Math.round(Number(sd.elo))),
+                rankTags: [tier, rVal],
+                peakText: pkStr
+            });
+        }
         
         renderF5eChips(detailEl, isZh);
         if (mayWalk) {
@@ -1562,14 +1391,14 @@
                 const rowsEl = detailEl.querySelector('.sps-pw-mh-rows');
                 if (!rowsEl) return;
                 const page = (parseInt(String(moreBtn.dataset.f5ePage || '1'), 10) || 1) + 1;
-                moreBtn.textContent = isZh ? '📡 读取中...' : '📡 Loading...';
+                moreBtn.textContent = isZh ? '读取中...' : 'Loading...';
                 const sWin = (ov && ov.seasonList || []).find(( x) => x.season === season) || null;
                 safeSendMessage({ type: 'FETCH_F5E_MORE', uuid: (ov && ov.uuid) || undefined, season,
                     beginUnix: sWin ? sWin.beginUnix : undefined, endUnix: sWin ? sWin.endUnix : undefined, page }, ( resp) => {
 
                     if (!detailEl.isConnected || !moreBtn.isConnected || moreBtn.dataset.f5eDone === '1') return;   
                     if (!resp || !resp.success || !Array.isArray(resp.data && resp.data.rows)) {
-                        moreBtn.textContent = isZh ? '⚠️ 加载失败，点击重试' : '⚠️ Failed, click to retry';
+                        moreBtn.textContent = isZh ? '加载失败，点击重试' : 'Failed, click to retry';
                         return;   
                     }
                     const rows = resp.data.rows;
@@ -1787,15 +1616,12 @@
         const secs = f5ePlayerSections(p, isZh, opts.roundTotal);
         const detail = secs.map((s) => mdSection(s.label, s.chips)).join('');
         const cnt = secs.reduce((a, s) => a + s.chips.length, 0);
-        return `<div class="sps-f5e-rt-player${me ? ' me' : ''}${self ? ' self' : ''}${opts.expanded ? ' open' : ''}">
-            <div class="sps-md-line">
-                ${ava ? `<img class="sps-f5e-rt-ava" src="${ava}" alt="" referrerpolicy="no-referrer">` : '<span class="sps-f5e-rt-ava"></span>'}
-                <div class="sps-f5e-rt-main">
-                    <div class="sps-f5e-rt-top">${f5eRosterNameHtml(p, isZh)}${tier ? `<i class="sps-f5e-rt-tier">${esc(tier)}</i>` : ''}${live}${badges}</div>
-                    <div class="sps-f5e-rt-stats">
-                        <span class="sps-pw-mh-val pw">${f5eNum(p.kills)}/${f5eNum(p.assists)}/${f5eNum(p.deaths)}</span>
-                        <span class="sps-f5e-rt-diff ${f5eNum(p.kills) > f5eNum(p.deaths) ? 'sps-val-hi' : (f5eNum(p.kills) < f5eNum(p.deaths) ? 'sps-val-low' : '')}">${f5eNum(p.kills) >= f5eNum(p.deaths) ? '+' + (f5eNum(p.kills) - f5eNum(p.deaths)) : (f5eNum(p.kills) - f5eNum(p.deaths))}</span>
-                        <span class="sps-f5e-rt-s">ADR ${mdVal(p.adr, 1)}</span>
+        const diff = f5eNum(p.kills) - f5eNum(p.deaths);
+        const adrTone = spsMetricToneClass('adr', f5eNum(p.adr));
+        const topHtml = `${f5eRosterNameHtml(p, isZh)}${tier ? `<i class="sps-f5e-rt-tier">${esc(tier)}</i>` : ''}${live}${badges}`;
+        const statsHtml = `<span class="sps-pw-mh-val pw">${f5eNum(p.kills)}/${f5eNum(p.assists)}/${f5eNum(p.deaths)}</span>
+                        <span class="sps-f5e-rt-diff ${spsMetricToneClass('diff', diff)}">${diff >= 0 ? '+' + diff : diff}</span>
+                        <span class="sps-f5e-rt-s ${adrTone}">ADR ${mdVal(p.adr, 1)}</span>
                         <span class="sps-f5e-rt-s">HS% ${mdPct(p.hs)}</span>
                         <span class="sps-f5e-rt-s">5ESS <b class="${ssCls}">${ss}</b></span>
                         <span class="sps-f5e-rt-s">Rat ${rat}</span>
@@ -1803,13 +1629,10 @@
                         <span class="sps-f5e-rt-s">KAST ${mdPct(p.kast)}</span>
                         <span class="sps-f5e-rt-s">${isZh ? '首杀' : 'FK'} ${mdVal(p.firstKill)}</span>
                         <span class="sps-f5e-rt-s">${isZh ? '残局' : '1vN'} ${mdVal(clutch)}</span>
-                        ${mk.length ? `<span class="sps-f5e-rt-mk">${esc(mk.join(' '))}</span>` : ''}
-                    </div>
-                </div>
-                <button type="button" class="sps-md-toggle" title="${isZh ? '展开/收起本场全部数据' : 'Toggle all stats'}">${isZh ? '详情' : 'INFO'}<b>${cnt}</b></button>
-            </div>
-            <div class="sps-md-detail">${detail}</div>
-        </div>`;
+                        ${mk.length ? `<span class="sps-f5e-rt-mk">${esc(mk.join(' '))}</span>` : ''}`;
+        return `<div class="sps-f5e-rt-player${me ? ' me' : ''}${self ? ' self' : ''}${opts.expanded ? ' open' : ''}">${spsRenderRosterPlayerBodyHtml({
+            ava: ava, topHtml: topHtml, statsHtml: statsHtml, detailHtml: detail, chipCount: cnt, isZh: isZh
+        })}</div>`;
     }
 
     function f5eTeamAgg(team) {
@@ -1992,66 +1815,16 @@
         const isZh = !(ctx && ctx.isZh === false);
         if (_f5eRosterActiveClose) _f5eRosterActiveClose();   
         const skin = spsHostPanelSkin('.sps-pw-modal.sps-f5e-modal .sps-pw-panel');
-        const modal = document.createElement('div');
-        modal.className = 'sps-pw-modal sps-f5e-roster sps-f5e-modal sps-pw-pip-mode';
-        modal.innerHTML = `<div class="sps-pw-overlay"></div>
-            <div class="sps-pw-panel${skin.cls ? ' ' + skin.cls : ''}" style="--sps-corner:${skin.corner};">
-                <div class="sps-pw-header"><span class="sps-pw-header-title">${isZh ? '比赛详情' : 'Match details'}</span>
-                    <span class="sps-pw-header-actions">
-                        <button type="button" class="sps-md-allbtn" title="${isZh ? '展开/收起全部玩家的明细' : 'Expand/collapse all'} ">${isZh ? '展开全部' : 'Expand all'}</button>
-                        <button class="sps-frame-ctrl sps-f5e-roster-close">&times;</button>
-                    </span></div>
-                <div class="sps-pw-body"><div class="sps-f5e-roster-body"><div class="sps-pw-loading">${isZh ? '📡 读取中...' : '📡 Loading...'}</div></div></div>
-            </div>`;
-        document.body.appendChild(modal);
-        spsFocusWindow(modal);
-        document.dispatchEvent(new CustomEvent('sps-window-focus', { detail: { el: modal } }));
-        const panel =  (modal.querySelector('.sps-pw-panel'));
-        panel.addEventListener('pointerdown', () => { spsFocusWindow(modal); document.dispatchEvent(new CustomEvent('sps-window-focus', { detail: { el: modal } })); });
-        const disposeResize = spsBindResize({ target: panel, min: { w: 420, h: 260 } });
-        
-        const header =  (modal.querySelector('.sps-pw-header'));
-        let dragging = false, sx = 0, sy = 0, ox = 0, oy = 0;
-        header.style.cursor = 'grab';
-        header.addEventListener('mousedown', ( e) => {
-            if ( (e.target).closest('.sps-f5e-roster-close') ||  (e.target).closest('.sps-md-allbtn')) return;
-            dragging = true;
-            const r = panel.getBoundingClientRect();
-            sx = e.clientX; sy = e.clientY; ox = r.left; oy = r.top;
-            header.style.cursor = 'grabbing';
-            panel.style.position = 'fixed'; panel.style.left = ox + 'px'; panel.style.top = oy + 'px'; panel.style.margin = '0';
-            e.preventDefault();
+        const shell = spsMountPlatformRosterShell({
+            platform: '5e',
+            isZh: isZh,
+            skin: skin,
+            modalClass: 'sps-pw-modal sps-f5e-roster sps-f5e-modal sps-pw-pip-mode',
+            closeClass: 'sps-f5e-roster-close',
+            onClose: (fn) => { if (_f5eRosterActiveClose === fn) _f5eRosterActiveClose = null; }
         });
-        const onMove = ( e) => {
-            if (!dragging) return;
-            const pos = spsClampPanelPos(panel, ox + e.clientX - sx, oy + e.clientY - sy);
-            panel.style.left = pos.left + 'px'; panel.style.top = pos.top + 'px';
-        };
-        const onUp = () => { if (dragging) { dragging = false; header.style.cursor = 'grab'; } };
-        document.addEventListener('mousemove', onMove);
-        document.addEventListener('mouseup', onUp);
-        const close = () => {
-            spsUnregisterWindow(modal);
-            document.removeEventListener('mousemove', onMove);
-            document.removeEventListener('mouseup', onUp);
-            try { disposeResize(); } catch (e) {  }
-            if (_f5eRosterActiveClose === close) _f5eRosterActiveClose = null;
-            modal.remove();
-        };
+        const { modal, bodyEl, close } = shell;
         _f5eRosterActiveClose = close;
-        modal.querySelector('.sps-f5e-roster-close').addEventListener('click', close);
-        modal.querySelector('.sps-pw-overlay').addEventListener('click', close);
-        const bodyEl =  (modal.querySelector('.sps-f5e-roster-body'));
-        
-        bodyEl.addEventListener('click', ( e) => {
-            const btn = e.target.closest ? e.target.closest('.sps-md-toggle') : null;
-            if (!btn) return;
-            const row = btn.closest('.sps-f5e-rt-player');
-            if (!row) return;
-            e.preventDefault(); e.stopPropagation();
-            row.classList.toggle('open');
-            btn.classList.toggle('on', row.classList.contains('open'));
-        });
         
         bodyEl.addEventListener('click', ( e) => {
             const btn = e.target.closest ? e.target.closest('[data-f5e-demo]') : null;
@@ -2071,15 +1844,6 @@
                 btn.textContent = ok ? '⬇ 已复制' : '⬇ 复制失败';
                 setTimeout(() => { btn.textContent = prev; }, 1500);
             });
-        });
-        const allBtn =  (modal.querySelector('.sps-md-allbtn'));
-        allBtn.addEventListener('click', ( e) => {
-            e.preventDefault(); e.stopPropagation();
-            const on = !bodyEl.classList.contains('sps-md-all');
-            bodyEl.classList.toggle('sps-md-all', on);
-            bodyEl.querySelectorAll('.sps-f5e-rt-player').forEach(( r) => r.classList.remove('open'));
-            bodyEl.querySelectorAll('.sps-md-toggle').forEach(( b) => b.classList.remove('on'));
-            allBtn.textContent = on ? (isZh ? '收起全部' : 'Collapse all') : (isZh ? '展开全部' : 'Expand all');
         });
         const mySid = await f5eReadMySteamId();
         if (!modal.isConnected) return;

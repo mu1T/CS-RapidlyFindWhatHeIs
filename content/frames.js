@@ -142,6 +142,7 @@
             if (openEl) openEl.href = w.lastNavUrl || w.openUrl;
             postToFrame(w, { op: 'hello' });
             setTimeout(() => { if (frameWindows.get(w.key) === w) postToFrame(w, { op: 'hello' }); }, 900);
+            setTimeout(() => { if (frameWindows.get(w.key) === w && !w.bridgeSeen) postToFrame(w, { op: 'hello' }); }, 2500);
         });
 
         let drag = false, sx = 0, sy = 0, ox = 0, oy = 0;
@@ -268,6 +269,8 @@
 
         w._onVisible = () => {
             if (document.hidden) return;
+            
+            if (w.id === 'csstats' && w.challenged) return;
             const showSuggest = w.suggest && w.suggest.style.display !== 'none';
             if (w.modal && (w.challenged || showSuggest)) {
                 autoReloadWithCookieFix(w, 'visibilitychange');
@@ -316,6 +319,29 @@
         const target = String(w && (w.lastNavUrl || w.openUrl) || '');
         if (!/^https:\/\//i.test(target)) return false;
         if (SPS_IS_CEF) { showOpenFallback(target, w.name, why || '帧内无法完成人机验证'); return true; }
+        const csMatch = (w && w.id === 'csstats') ? target.match(/\/player\/(\d{17})/) : null;
+        if (csMatch) {
+            try {
+                chrome.runtime.sendMessage({
+                    type: 'CSSTATS_VERIFY_OPEN',
+                    steamId: csMatch[1],
+                    url: target,
+                    reason: 'frame_blocked',
+                    originBounds: {
+                        left: Number(window.screenX) || 0,
+                        top: Number(window.screenY) || 0,
+                        width: Number(window.outerWidth) || 1280,
+                        height: Number(window.outerHeight) || 800
+                    }
+                }, ( resp) => {
+                    void chrome.runtime.lastError;
+                    if (!resp || !resp.success) {
+                        try { chrome.runtime.sendMessage({ type: 'EMBED_OPEN_TAB', url: target }).catch(() => { }); } catch (e2) {  }
+                    }
+                });
+                return true;
+            } catch (e) {  }
+        }
         try { chrome.runtime.sendMessage({ type: 'EMBED_OPEN_TAB', url: target }).catch(() => { }); }
         catch (e) { return false; }   
         return true;
@@ -349,6 +375,14 @@
         } catch (e) {  }
     }
 
+    function settleFrameLoader(w, showSuggest) {
+        if (!w) return;
+        clearTimeout(w.loadTimer);
+        if (w.loader) w.loader.style.display = 'none';
+        if (w.iframe && !SPS_IS_CEF) w.iframe.style.opacity = '1';
+        if (showSuggest && w.suggest) w.suggest.style.display = 'block';
+    }
+
     function startFrameLoad(w, url) {
         if (w.loader) w.loader.style.display = 'flex';
         if (w.suggest) w.suggest.style.display = 'none';
@@ -363,6 +397,7 @@
         w.loadTimer = setTimeout(() => {
             if (frameWindows.get(w.key) !== w) return;   
             if (w.loader) w.loader.style.display = 'none';
+            if (w.iframe && !SPS_IS_CEF) w.iframe.style.opacity = '1';
             if (w.suggest) w.suggest.style.display = 'block';
         }, 8000);
         reloadFrame(w, url);
@@ -397,6 +432,8 @@
         for (const w of frameWindows.values()) {
             if (!w.iframe || e.source !== w.iframe.contentWindow) continue;
             if (d.op === 'metrics') {
+                
+                settleFrameLoader(w, false);
 
                 if (!w.bridgeSeen) {
                     w.bridgeSeen = true;
@@ -405,7 +442,7 @@
                 }
                 const sw = Math.max(0, Number(d.sw) || 0);
 
-                const desired = Math.min(SPS_FRAME_LAYOUT_CAP, Math.max(w.w / (w.zoom || 1), sw));
+                const desired = Math.min(SPS_FRAME_LAYOUT_CAP, Math.max(w.w / (w.zoom || 1), sw, w.wide ? SPS_FRAME_WIDE_BASE : 0));
                 if (Math.abs(desired - (Number(w._layoutW) || 0)) > 2) {
                     w.innerW = sw;
                     applyFrameSize(w);
@@ -423,7 +460,30 @@
                 } catch (e) {  }
 
                 postToFrame(w, { op: 'open-ack' });
+            } else if (d.op === 'open-auth') {
+
+                const href = typeof d.href === 'string' ? d.href : '';
+                let allowed = false;
+                try {
+                    const u = new URL(href);
+                    const h = u.hostname.replace(/^www\./, '').toLowerCase();
+                    if (u.protocol === 'https:') {
+                        if (h === 'steamcommunity.com' && /^\/(?:openid|login)(?:\/|$)/i.test(u.pathname)) allowed = true;
+                        else if (h === 'accounts.faceit.com') allowed = true;
+                        else if (h === hostOf(w.openUrl) && /^\/(?:login|signin|auth\/(?:steam|login)|steam\/login|oauth\/steam)(?:\/|$)/i.test(u.pathname)) allowed = true;
+                    }
+                } catch (e) { allowed = false; }
+                if (!allowed) return;
+                if (SPS_IS_CEF) {
+                    showOpenFallback(href, w.name, '登录页禁止在子帧内打开');
+                } else {
+                    try { chrome.runtime.sendMessage({ type: 'EMBED_OPEN_TAB', url: href }).catch(() => { }); }
+                    catch (e) {  }
+                    showFrameHint(w, '已在顶层打开登录页 —— 完成登录后切回本页点 ↻ 同步状态', false);
+                }
+                postToFrame(w, { op: 'open-ack' });
             } else if (d.op === 'verify') {
+                settleFrameLoader(w, false);
 
                 w.challenged = true;
                 const vVisible = !!(w.modal && w.modal.style.display !== 'none');
@@ -434,6 +494,7 @@
                 }
                 return;
             } else if (d.op === 'blocked') {
+                settleFrameLoader(w, false);
 
                 const href = typeof d.href === 'string' ? d.href : '';
                 const sameSite = /^https:\/\//i.test(href) && hostOf(href) === hostOf(w.openUrl);
@@ -778,24 +839,45 @@
                 const wHost = hostOf(w.openUrl);
                 if (cHost && !/cloudflare/i.test(cHost) && wHost !== cHost) continue;
                 w.challenged = true;
+                settleFrameLoader(w, false);
 
                 if (w.modal && w.modal.style.display !== 'none' && w.hint) {
-                    showFrameHint(w, '🛡️ 这一页需要人机验证（iframe 里点不动）—— 点这里在标签页完成验证，回来自动加载', true);
+                    const hintMsg = w.id === 'csstats'
+                        ? '这一页需要人机验证（子帧无法完成）—— 点这里在精简小窗完成验证，通过后自动同步'
+                        : '🛡️ 这一页需要人机验证（iframe 里点不动）—— 点这里在标签页完成验证，回来自动加载';
+                    showFrameHint(w, hintMsg, true);
                 }
             }
         } else if (msg.type === 'CF_PASSED') {
             const pHost = hostOf(msg.url || '');
             for (const w of frameWindows.values()) {
                 if (w.challenged && (!pHost || hostOf(w.openUrl) === pHost)) {
-                    autoReloadWithCookieFix(w, 'cf_passed');
+                    if (w.id === 'csstats') {
+                        
+                        w.challenged = false;
+                        settleFrameLoader(w, false);
+                        if (w.hint) showFrameHint(w, '验证已通过、数据已同步至卡片；如需完整浏览请点右上角独立打开', false);
+                    } else {
+                        autoReloadWithCookieFix(w, 'cf_passed');
+                    }
                 }
             }
         } else if (msg.type === 'EMBED_FRAME_FAIL') {
 
             const fHost = hostOf(msg.url || '');
+            const initHost = hostOf(msg.initiatorHost || '');
             const href = typeof msg.url === 'string' ? msg.url : '';
+            const isSteamAuthFail = fHost === 'steamcommunity.com' && /\/(?:openid|login)/i.test(href);
             for (const w of frameWindows.values()) {
+                if (isSteamAuthFail) {
+                    if (initHost && hostOf(w.openUrl) !== initHost) continue;
+                    if (!initHost && (!w.modal || w.modal.style.display === 'none')) continue;
+                    settleFrameLoader(w, false);
+                    if (w.hint) showFrameHint(w, 'Steam 登录页禁止在子帧内打开 —— 已在顶层标签页打开，登录后回来点 ↻ 同步', false);
+                    continue;
+                }
                 if (!fHost || hostOf(w.openUrl) !== fHost) continue;
+                settleFrameLoader(w, true);
                 if (/^https:\/\//i.test(href)) w.lastNavUrl = href;
                 const openEl = w.modal && w.modal.querySelector('.sps-frame-open');
                 if (openEl && /^https:\/\//i.test(href)) openEl.href = href;

@@ -2,10 +2,12 @@ const CSQAQ_ALARM_NAME = 'csqaq_auto_bind';
 
 let _csqaqLastGoodsReqAt = 0;
 
+const CSQAQ_GOODS_INTERVAL_MS = 800;
+
 let _csqaqGoodsChain = Promise.resolve();
 function csqaqAcquireGoodsSlot() {
     const run = _csqaqGoodsChain.then(async () => {
-        const wait = 1200 - (Date.now() - _csqaqLastGoodsReqAt);
+        const wait = CSQAQ_GOODS_INTERVAL_MS - (Date.now() - _csqaqLastGoodsReqAt);
         if (wait > 0) await new Promise(r => setTimeout(r, wait));
         _csqaqLastGoodsReqAt = Date.now();
     });

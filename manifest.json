@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Noob or Forsaken?",
-  "version": "1.12.6",
+  "version": "1.12.7",
   "description": "Steam个人资料页快速查询成分",
   "icons": {
     "16": "images/icon-16.png",
@@ -9,7 +9,6 @@
     "128": "images/icon-128.png"
   },
   "permissions": [
-    "activeTab", 
     "storage",
     "alarms",
     "cookies",
@@ -42,7 +41,9 @@
     "https://*.faceitfinder.com/*",
     "https://*.faceit.com/*",
     "https://challenges.cloudflare.com/*",
-    "https://cdn.jsdelivr.net/*"
+    "https://cdn.jsdelivr.net/*",
+    "https://fastly.jsdelivr.net/*",
+    "https://gcore.jsdelivr.net/*"
   ],
   "background": {
     "service_worker": "background.js"
@@ -53,6 +54,32 @@
           "https://steamcommunity.com/id/*",
           "https://steamcommunity.com/profiles/*"
         ],
+        "exclude_matches": [
+          "https://steamcommunity.com/id/*/friends*",
+          "https://steamcommunity.com/profiles/*/friends*",
+          "https://steamcommunity.com/id/*/inventory*",
+          "https://steamcommunity.com/profiles/*/inventory*",
+          "https://steamcommunity.com/id/*/games*",
+          "https://steamcommunity.com/profiles/*/games*",
+          "https://steamcommunity.com/id/*/screenshots*",
+          "https://steamcommunity.com/profiles/*/screenshots*",
+          "https://steamcommunity.com/id/*/badges*",
+          "https://steamcommunity.com/profiles/*/badges*",
+          "https://steamcommunity.com/id/*/groups*",
+          "https://steamcommunity.com/profiles/*/groups*",
+          "https://steamcommunity.com/id/*/recommended*",
+          "https://steamcommunity.com/profiles/*/recommended*",
+          "https://steamcommunity.com/id/*/myworkshopfiles*",
+          "https://steamcommunity.com/profiles/*/myworkshopfiles*",
+          "https://steamcommunity.com/id/*/videos*",
+          "https://steamcommunity.com/profiles/*/videos*",
+          "https://steamcommunity.com/id/*/images*",
+          "https://steamcommunity.com/profiles/*/images*",
+          "https://steamcommunity.com/id/*/edit*",
+          "https://steamcommunity.com/profiles/*/edit*",
+          "https://steamcommunity.com/id/*/tradeoffers*",
+          "https://steamcommunity.com/profiles/*/tradeoffers*"
+        ],
         "js": [
           "qrcode-lite.js",
           "debug.js",
@@ -60,12 +87,13 @@
           "content/core.js",
           "content/showcase.js",
           "content/native.js",
+          "content/platform_modal.js",
           "content/pw.js",
           "content/5e.js",
           "content/frames.js",
           "content/main.js"
         ],
-        "css": ["css/style.css", "css/js_style.css"],
+        "css": ["css/style.css", "css/modal.css", "css/js_style.css"],
         "run_at": "document_end"
       },
       {

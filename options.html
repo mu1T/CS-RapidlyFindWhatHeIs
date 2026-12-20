@@ -292,6 +292,20 @@
         .f5e-login-foot-ok{color:#4caf50}
         .f5e-login-foot-warn{color:#ff9800}
 
+        .opt-tabs{display:flex;gap:6px;width:100%;margin-bottom:14px;flex-wrap:wrap;}
+        .opt-tab{
+            flex:1 1 auto;text-align:center;padding:6px 10px;border-radius:8px;
+            border:1px solid rgba(255,255,255,0.08);background:rgba(255,255,255,0.03);
+            color:#8899aa;font-size:12px;font-weight:600;cursor:pointer;
+            transition:all 0.2s;font-family:inherit;white-space:nowrap;
+        }
+        .opt-tab:hover{color:#e4e8ee;border-color:rgba(102,192,244,0.25);background:rgba(102,192,244,0.08);}
+        .opt-tab.active{color:#66c0f4;border-color:rgba(102,192,244,0.45);background:rgba(102,192,244,0.16);}
+        .main-wrap[data-opt-tab="basic"]:not(.opt-searching) > .card:not([data-opt-group="basic"]),
+        .main-wrap[data-opt-tab="platform"]:not(.opt-searching) > .card:not([data-opt-group="platform"]),
+        .main-wrap[data-opt-tab="inventory"]:not(.opt-searching) > .card:not([data-opt-group="inventory"]),
+        .main-wrap[data-opt-tab="advanced"]:not(.opt-searching) > .card:not([data-opt-group="advanced"]){display:none;}
+
         ::-webkit-scrollbar{width:4px}
         ::-webkit-scrollbar-track{background:transparent}
         ::-webkit-scrollbar-thumb{background:rgba(255,255,255,0.08);border-radius:2px}
@@ -306,16 +320,24 @@
         
     </div>
 
-    <div class="main-wrap">
+    <div class="main-wrap" data-opt-tab="all">
         
-        <div class="search-wrap" style="width:100%;margin-bottom:14px;position:relative;">
+        <div class="search-wrap" style="width:100%;margin-bottom:10px;position:relative;">
             <input type="text" id="settings_search" placeholder="🔍 搜索设置项（如：缓存、Key、货币、赛季）..."
                    style="width:100%;padding:10px 14px;border-radius:20px;border:1px solid rgba(255,255,255,0.1);background:rgba(255,255,255,0.05);color:#e4e8ee;font-size:13px;outline:none;transition:border-color 0.2s;user-select:text;">
             <style>@media (prefers-reduced-motion: no-preference) { #settings_search:focus { border-color: rgba(102,192,244,0.5) !important; box-shadow: 0 0 0 2px rgba(102,192,244,0.12); } }</style>
             <button type="button" id="search_clear" style="display:none;position:absolute;right:12px;top:50%;transform:translateY(-50%);background:none;border:none;color:#8899aa;cursor:pointer;font-size:14px;">✕</button>
         </div>
 
-        <div class="card">
+        <div class="opt-tabs" id="opt_tabs" role="tablist" aria-label="设置分组">
+            <button type="button" class="opt-tab active" role="tab" aria-selected="true" data-tab="all">全部</button>
+            <button type="button" class="opt-tab" role="tab" aria-selected="false" data-tab="basic">常用与外观</button>
+            <button type="button" class="opt-tab" role="tab" aria-selected="false" data-tab="platform">平台与凭证</button>
+            <button type="button" class="opt-tab" role="tab" aria-selected="false" data-tab="inventory">库存与估值</button>
+            <button type="button" class="opt-tab" role="tab" aria-selected="false" data-tab="advanced">缓存与高级</button>
+        </div>
+
+        <div class="card" data-opt-group="basic">
             <div class="card-title">基础设置</div>
             <div class="chk-row">
                 <input type="checkbox" id="enable_plugin">
@@ -348,7 +370,7 @@
             </div>
         </div>
 
-        <div class="card">
+        <div class="card" data-opt-group="basic">
             <div class="card-title">外观与布局</div>
             <div class="row">
                 <span class="row-label">显示模式</span>
@@ -413,7 +435,7 @@
             </div>
         </div>
 
-        <div class="card">
+        <div class="card" data-opt-group="basic">
             <div class="card-title">快捷工具</div>
             <div class="chk-row"><input type="checkbox" id="show_csstats"><label for="show_csstats">CSStats 数据卡 / 按钮</label></div>
             <div class="chk-row"><input type="checkbox" id="show_leetify"><label for="show_leetify">Leetify 数据卡 / 按钮</label></div>
@@ -492,7 +514,7 @@
             </div>
         </div>
 
-        <div class="card card-warn">
+        <div class="card card-warn" data-opt-group="platform">
             <div class="card-title">Faceit 数据 <span class="pill pill-key">Key</span></div>
             <div class="row">
                 <span class="row-label">API Key <a href="https://developers.faceit.com" target="_blank" rel="noopener">申请</a></span>
@@ -500,7 +522,7 @@
             </div>
         </div>
 
-        <div class="card card-warn">
+        <div class="card card-warn" data-opt-group="platform">
             <div class="card-title">Leetify 数据 <span class="pill pill-key">增加限额</span></div>
             <div class="row">
                 <span class="row-label">API Key <a href="https://leetify.com/app/developer" target="_blank" rel="noopener">申请</a></span>
@@ -508,7 +530,7 @@
             </div>
         </div>
 
-        <div class="card card-accent" style="animation:glowPulse 3s ease-in-out infinite">
+        <div class="card card-accent" data-opt-group="inventory" style="animation:glowPulse 3s ease-in-out infinite">
             <div class="card-title">库存估值</div>
             <div class="row">
                 <span class="row-label">数据来源</span>
@@ -627,17 +649,11 @@
             </div>
         </div>
 
-        <div class="card card-accent">
+        <div class="card card-accent" data-opt-group="platform">
             <div class="card-title">完美世界 <span class="pill pill-rec">可选</span></div>
             <div class="chk-row">
                 <input type="checkbox" id="show_pw">
                 <label for="show_pw">启用完美世界查成分</label>
-            </div>
-            <hr class="divider">
-            <div class="row">
-                <span class="row-label">当前赛季数<span class="otip" data-tip="完美基础赛季范围（S1 ~ 该值）；生涯全空的玩家按该值当当前赛季。平台开新赛季后探测不准可手动校准" tabindex="0" aria-label="说明：完美基础赛季范围（S1 ~ 该值）；生涯全空的玩家按该值当当前赛季。平台开新赛季后探测不准可手动校准">ⓘ</span></span>
-                <span id="val_pw_base_seasons" class="val-badge">S25</span>
-                <div class="row-input"><input type="range" id="pw_base_seasons" min="20" max="60" step="1" value="25"></div>
             </div>
             <hr class="divider">
             <div class="chk-row">
@@ -681,7 +697,7 @@
             <div class="hint" id="pw-my-steamid-status">未设置</div>
         </div>
 
-        <div class="card card-accent">
+        <div class="card card-accent" data-opt-group="platform">
             <div class="card-title">5E 对战平台 <span class="pill pill-rec">可选</span></div>
             <div class="chk-row">
                 <input type="checkbox" id="show_5e">
@@ -719,7 +735,7 @@
             <div class="hint" id="my-steamid-status">未设置</div>
         </div>
 
-        <div class="card">
+        <div class="card" data-opt-group="advanced">
             <div class="card-title">缓存管理</div>
             <div class="row">
                 <span class="row-label">数据缓存<span class="otip" data-tip="5E、完美世界及库存估值数据的缓存时间（5分钟~1天），减少重复查询" tabindex="0" aria-label="说明：5E、完美世界及库存估值数据的缓存时间（5分钟~1天），减少重复查询">ⓘ</span></span>

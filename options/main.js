@@ -126,7 +126,6 @@ const defaultSettings = {
     sps_zh_cache_ttl: 1440,
     sps_top12_threshold: 10000,   
     sps_mkt_query_limit: 50,      
-    sps_pw_base_seasons: 25,      
     sps_currency: 'CNY',          
     sps_split_close_mode: 'outside',
     
@@ -203,7 +202,6 @@ function saveOptions() {
         sps_zh_cache_ttl: parseInt(document.getElementById('zh_cache_ttl').value) || 1440,
         sps_top12_threshold: Number.isFinite(t12) ? t12 : 10000,
         sps_mkt_query_limit: (Number.isFinite(mkt) && mkt > 0) ? mkt : 50,
-        sps_pw_base_seasons: parseInt(document.getElementById('pw_base_seasons').value) || 25,
         sps_currency: document.getElementById('currency').value || 'CNY'
     };
 
@@ -341,8 +339,6 @@ function restoreOptions() {
             updateRangeLabel('top12_threshold', Number.isFinite(parseInt(items.sps_top12_threshold)) ? parseInt(items.sps_top12_threshold) : 10000);
             document.getElementById('mkt_query_limit').value = parseInt(items.sps_mkt_query_limit) || 50;
             updateRangeLabel('mkt_query_limit', parseInt(items.sps_mkt_query_limit) || 50);
-            document.getElementById('pw_base_seasons').value = parseInt(items.sps_pw_base_seasons) || 25;
-            updateRangeLabel('pw_base_seasons', parseInt(items.sps_pw_base_seasons) || 25);
             document.getElementById('currency').value = items.sps_currency || 'CNY';
 
             document.getElementById('inv_source').dispatchEvent(new Event('change'));
@@ -456,6 +452,41 @@ document.getElementById('settings_file_input').addEventListener('change', (e) =>
     input.addEventListener('input', applyFilter);
     input.addEventListener('keydown', (e) => { if (e.key === 'Escape') { input.value = ''; applyFilter(); } });
     clearBtn.addEventListener('click', () => { input.value = ''; applyFilter(); input.focus(); });
+})();
+
+(function () {
+    const wrap =  (document.querySelector('.main-wrap'));
+    const tabBar = document.getElementById('opt_tabs');
+    if (!wrap || !tabBar) return;
+    const tabs = Array.from(tabBar.querySelectorAll('.opt-tab'));
+    const setTab = ( tab) => {
+        wrap.setAttribute('data-opt-tab', tab || 'all');
+        tabs.forEach((b) => {
+            const on = b.getAttribute('data-tab') === tab;
+            b.classList.toggle('active', on);
+            b.setAttribute('aria-selected', on ? 'true' : 'false');
+        });
+    };
+    tabBar.addEventListener('click', ( e) => {
+        const btn = e.target && e.target.closest ? e.target.closest('.opt-tab') : null;
+        if (!btn) return;
+        setTab(btn.getAttribute('data-tab') || 'all');
+        if (searchInput && searchInput.value.trim()) {
+            searchInput.value = '';
+            searchInput.dispatchEvent(new Event('input'));
+        }
+    });
+    const searchInput =  (document.getElementById('settings_search'));
+    const clearBtn = document.getElementById('search_clear');
+    const syncSearching = () => {
+        if (!searchInput) return;
+        wrap.classList.toggle('opt-searching', !!searchInput.value.trim());
+    };
+    if (searchInput) {
+        searchInput.addEventListener('input', syncSearching);
+        searchInput.addEventListener('keydown', (e) => { if (e.key === 'Escape') setTimeout(syncSearching, 0); });
+    }
+    if (clearBtn) clearBtn.addEventListener('click', () => setTimeout(syncSearching, 0));
 })();
 
 (function () {

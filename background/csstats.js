@@ -1154,30 +1154,37 @@ async function fetchCSStatsProfile(steamId, opts) {
     }
 }
 
-async function fetchCSStatsDetail(steamId, profileHtml) {
+async function fetchCSStatsDetail(steamId, profileHtml, timingOut) {
     const sUrl = `https://csstats.gg/player/${steamId}/stats`;
     const mUrl = `https://csstats.gg/player/${steamId}/matches`;
     const fetchOpts = csstatsFetchOpts();
     
     let matchesP = null;
     let hedge = null;
+    const t0 = Date.now();
+    if (timingOut) { timingOut.statsMs = 0; timingOut.hedgeFired = false; timingOut.hedgeUsed = false; }
     try {
         
         if (!(await csstatsRateAcquire())) return { error: 'THROTTLED' };
+        const tStats0 = Date.now();
         hedge = setTimeout(() => {
+            if (timingOut) timingOut.hedgeFired = true;
             matchesP = fetchWithTimeout(mUrl, fetchOpts, 4000).catch(() => null);
         }, CSSTATS_HEDGE_MS);
         const sRes = await fetchWithTimeout(sUrl, fetchOpts, 5000).catch(() => null);
         clearTimeout(hedge);
         if (sRes && sRes.status === 429) {
+            if (timingOut) timingOut.statsMs = Date.now() - tStats0;
             return { error: 'RATE_LIMITED', retryAfterMs: csstatsRetryAfterMs(sRes) };
         }
         const sHtml = (sRes && sRes.status === 200) ? await sRes.text().catch(() => '') : '';
+        if (timingOut) timingOut.statsMs = Date.now() - tStats0;
         if (sHtml && csstatsIsRateLimitedPage(sHtml)) return { error: 'RATE_LIMITED', retryAfterMs: 0 };
         const statsRows = sHtml ? parseCSStatsMatchData(sHtml) : undefined;
         const enough = !!(statsRows && statsRows.length >= CSSTATS_RECENT_MAX);
         let mHtml = '';
         if (!enough) {
+            if (timingOut) timingOut.hedgeUsed = !!matchesP;
             const mRes = await (matchesP || fetchWithTimeout(mUrl, fetchOpts, 4000).catch(() => null));
             if (mRes && mRes.status === 429) return { error: 'RATE_LIMITED', retryAfterMs: csstatsRetryAfterMs(mRes) };
             if (mRes && mRes.status === 200) {
@@ -1191,6 +1198,7 @@ async function fetchCSStatsDetail(steamId, profileHtml) {
         return parseCSStatsHtml(profileHtml || '', combined);
     } catch (e) {
         clearTimeout(hedge);
+        if (timingOut && !timingOut.statsMs) timingOut.statsMs = Date.now() - t0;
         return { error: 'NETWORK_ERROR' };
     }
 }

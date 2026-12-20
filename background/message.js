@@ -1,206 +1,229 @@
 var __S_background_message_js=(function(){var T="ENie/ZqGkKe8SExzeXsTATIP64+Ci7WhsE1bfWxwDBcxDdrv45uX666nUV1UaXcNPCwaKeWl+PXDq7q7hRFHO153YQ0EGScpwNHN/uKWlA==",P=[33,0,61,17,47],C=[],B,M="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";function L(){if(B)return B;var o=[],b=0,s=0,i=0,v=0;for(i=0;i<T.length;i++){v=M.indexOf(T.charAt(i));if(v<0)continue;b=(b<<6)|v;s+=6;if(s>=8){s-=8;o.push((b>>s)&255)}}B=o;return o}function U(a,f,n){var o="",i=f,e=f+n;while(i<e){var c=a[i++];if(c<128)o+=String.fromCharCode(c);else if(c>191&&c<224)o+=String.fromCharCode(((c&31)<<6)|(a[i++]&63));else if(c>223&&c<240)o+=String.fromCharCode(((c&15)<<12)|((a[i++]&63)<<6)|(a[i++]&63));else{var q=((c&7)<<18)|((a[i++]&63)<<12)|((a[i++]&63)<<6)|(a[i++]&63);q-=65536;o+=String.fromCharCode(55296+(q>>10),56320+(q&1023))}}return o}function D(p){if(C[p]!==undefined)return C[p];var b=L(),i=p+1,k=0,n=b[p],r=[];for(k=0;k<n;k++){r.push(b[i]^((0x9e+0x1f*p+0x0d*k)&255));i++}return C[p]=U(r,0,r.length)}return function(k){return D(P[k])}})();
 var __VG=(typeof self!=="undefined"&&self)?self:((typeof globalThis!=="undefined")?globalThis:this);
 
+(() => {
 
-const INV_FINAL_REUSE_MS = 15e3;
-
-const _invFinalInflight = new Map();
-
-const _faceitHistInflight = new Map();
-
-const _invFinalRecent = new Map();
-
-const _pwStatsInflight = new Map();
-const _pwMdInflight = new Map();   
-
-const _f5eStatsInflight = new Map();
-
-const invFinalKey = ( sid,  settings) =>
-    sid + '|' + (settings && settings.sps_inv_source ? String(settings.sps_inv_source) : 'steam');
-
-function csstatsReadSettings() {
-    return new Promise((resolve) => {
-        
-        let timer = null;
-        let settled = false;
-        const done = ( v) => {
-            if (settled) return;
-            settled = true;
-            if (timer) clearTimeout(timer);
-            const o = v || {};
-            resolve({
-                fetchMode: csstatsFetchMode(o.sps_csstats_fetch),
-                cefMode: csstatsCefMode(o.sps_csstats_cef),
-                ttlMinutes: csstatsTtlMinutes(o.sps_csstats_ttl)
-            });
-        };
-        timer = setTimeout(() => done(null), 1500);
-        try {
-            chrome.storage.sync.get({ sps_csstats_fetch: 'auto', sps_csstats_cef: 'auto', sps_csstats_ttl: 30 }, ( s) => {
-                void chrome.runtime.lastError;
-                done(s);
-            });
-        } catch (e) { done(null); }
-    });
-}
-
-function csstatsFetchThenBackfill(steamId, visible, sendResponse, cef, overlay) {
-    const cacheKey = CACHE_KEY_PREFIX + 'csstats1_' + steamId;
-    const partialTTL = 60e3;        
-    const partialRetryMs = 60e3;    
-    let replied = false;
-    let backfillScheduled = false;
+    const INV_FINAL_REUSE_MS = 15e3;
     
-    let stale = null;
+    const _invFinalInflight = new Map();
     
-    const fail = () => {
-        if (replied) return;
-        replied = true;
-        sendResponse({ success: true, data: { error: 'NETWORK_ERROR' } });
-    };
-    csstatsReadSettings().then(async (settings) => {
-        const mode = settings.fetchMode;
-        const csTTL = settings.ttlMinutes * 60e3;   
-        const isOverlay = overlay === true;
-        const isCef = cef === true;
-        const backfillOpts = {
-            allowCdp: isCef && settings.cefMode === 'auto',
+    const _faceitHistInflight = new Map();
+    
+    const _invFinalRecent = new Map();
 
-            allowVisible: !isOverlay && (isCef ? settings.cefMode !== 'off' : true),
-            isCef: isCef,
-            isOverlay: isOverlay,
-            disabled: isCef && settings.cefMode === 'off'
-        };
+    const _pwStatsInflight = new Map();
+    const _pwMdInflight = new Map();   
+
+    const _f5eStatsInflight = new Map();
+
+    const invFinalKey = ( sid,  settings) =>
+        sid + '|' + (settings && settings.sps_inv_source ? String(settings.sps_inv_source) : 'steam');
+
+    function csstatsReadSettings() {
+        return new Promise((resolve) => {
+            
+            let timer = null;
+            let settled = false;
+            const done = ( v) => {
+                if (settled) return;
+                settled = true;
+                if (timer) clearTimeout(timer);
+                const o = v || {};
+                resolve({
+                    fetchMode: csstatsFetchMode(o.sps_csstats_fetch),
+                    cefMode: csstatsCefMode(o.sps_csstats_cef),
+                    ttlMinutes: csstatsTtlMinutes(o.sps_csstats_ttl)
+                });
+            };
+            timer = setTimeout(() => done(null), 1500);
+            try {
+                chrome.storage.sync.get({ sps_csstats_fetch: 'auto', sps_csstats_cef: 'auto', sps_csstats_ttl: 30 }, ( s) => {
+                    void chrome.runtime.lastError;
+                    done(s);
+                });
+            } catch (e) { done(null); }
+        });
+    }
+
+    function csstatsFetchThenBackfill(steamId, visible, sendResponse, cef, overlay) {
+        const cacheKey = CACHE_KEY_PREFIX + 'csstats1_' + steamId;
+        const partialTTL = 60e3;        
+        const partialRetryMs = 60e3;    
+        let replied = false;
+        let backfillScheduled = false;
         
-        const replyOnce = (data) => {
+        let stale = null;
+        
+        const fail = () => {
             if (replied) return;
             replied = true;
-            sendResponse({ success: true, data });
+            sendResponse({ success: true, data: { error: 'NETWORK_ERROR' } });
         };
-        
-        const reply = (data) => {
-            if (data && data.auth_gated) {
-                Promise.resolve(csstatsGateFailCount(steamId)).then((n) => {
-                    replyOnce(Object.assign({}, data, { gateFails: n }));
-                }).catch(() => replyOnce(data));
-                return;
-            }
-            replyOnce(data);
-        };
-        
-        const scheduleBackfill = (data, freshCache) => {
-            if (backfillScheduled) return;
-            if (mode === 'direct') return;
-            if (mode === 'tab' && freshCache) return;
-            if (!csstatsBackfillWanted(data, mode, visible)) return;
-            backfillScheduled = true;
-            Promise.resolve(csstatsBackfillMaybe(steamId, data, mode, visible, backfillOpts))
-                .then((tabId) => { if (tabId) csstatsBroadcastPartial(steamId, true); })
-                .catch(() => { });
-        };
-        
-        const replyWithBackfill = (data, backfill) => {
-            if (!backfill) { reply(data); return; }
-            Promise.resolve(csstatsBackfillMaybe(steamId, data, mode, visible, backfillOpts)).then((tabId) => {
+        csstatsReadSettings().then(async (settings) => {
+            const mode = settings.fetchMode;
+            const csTTL = settings.ttlMinutes * 60e3;   
+            const isOverlay = overlay === true;
+            const isCef = cef === true;
+            const backfillOpts = {
+                allowCdp: isCef && settings.cefMode === 'auto',
+
+                allowVisible: !isOverlay && (isCef ? settings.cefMode !== 'off' : true),
+                isCef: isCef,
+                isOverlay: isOverlay,
+                disabled: isCef && settings.cefMode === 'off'
+            };
+            
+            const replyOnce = (data) => {
                 if (replied) return;
-                let out = data;
-                if (tabId) out = Object.assign({}, data, { backfilling: true, pending: !csstatsHasAnyData(data) });
-                else if (data && data.pending) out = { error: 'NETWORK_ERROR' };
-                reply(out);
-            }).catch(() => reply(data));
-        };
+                replied = true;
+                sendResponse({ success: true, data });
+            };
+            
+            const reply = (data) => {
+                if (data && data.auth_gated) {
+                    Promise.resolve(csstatsGateFailCount(steamId)).then((n) => {
+                        replyOnce(Object.assign({}, data, { gateFails: n }));
+                    }).catch(() => replyOnce(data));
+                    return;
+                }
+                replyOnce(data);
+            };
+            
+            const scheduleBackfill = (data, freshCache) => {
+                if (backfillScheduled) return;
+                if (mode === 'direct') return;
+                if (mode === 'tab' && freshCache) return;
+                if (!csstatsBackfillWanted(data, mode, visible)) return;
+                backfillScheduled = true;
+                Promise.resolve(csstatsBackfillMaybe(steamId, data, mode, visible, backfillOpts))
+                    .then((tabId) => { if (tabId) csstatsBroadcastPartial(steamId, true); })
+                    .catch(() => { });
+            };
+            
+            const replyWithBackfill = (data, backfill) => {
+                if (!backfill) { reply(data); return; }
+                Promise.resolve(csstatsBackfillMaybe(steamId, data, mode, visible, backfillOpts)).then((tabId) => {
+                    if (replied) return;
+                    let out = data;
+                    if (tabId) out = Object.assign({}, data, { backfilling: true, pending: !csstatsHasAnyData(data) });
+                    else if (data && data.pending) out = { error: 'NETWORK_ERROR' };
+                    reply(out);
+                }).catch(() => reply(data));
+            };
 
-        const runStaged = (silent) => fetchCSStatsProfile(steamId).then((first) => {
-            const firstData = first.data;
-            if (!firstData || firstData.error) {
-                if (firstData && firstData.error === 'RATE_LIMITED') {
+            const runStaged = (silent) => {
+                const tStart = Date.now();
+                const noteTiming = ( profileMs,  outcome,  dt = {}) => {
+                    if (typeof csstatsTimingNote !== 'function') return;
+                    const d = dt || {};
+                    csstatsTimingNote({
+                        sid: steamId,
+                        profileMs,
+                        statsMs: Number(d.statsMs || 0),
+                        hedgeFired: !!d.hedgeFired,
+                        hedgeUsed: !!d.hedgeUsed,
+                        totalMs: Date.now() - tStart,
+                        outcome: outcome || 'UNKNOWN'
+                    });
+                };
+                return fetchCSStatsProfile(steamId).then((first) => {
+                    const profileMs = Date.now() - tStart;
+                    const firstData = first.data;
+                    if (!firstData || firstData.error) {
+                        noteTiming(profileMs, (firstData && firstData.error) || 'UNKNOWN');
+                        if (firstData && firstData.error === 'RATE_LIMITED') {
+                            
+                            const waitMs = Number(firstData.retryAfterMs) || 0;
+                            Promise.resolve(csstatsRateNoteLimited(waitMs)).catch(() => { });
+                            reply({ error: 'RATE_LIMITED', retryAfterMs: waitMs });
+                            return;
+                        }
+                        const transient = !firstData || firstData.error === 'NETWORK_ERROR' || firstData.error === 'NO_RESPONSE' || firstData.error === 'UNKNOWN' || firstData.error === 'THROTTLED';
+                        if (transient && stale) {
+                            reply(Object.assign({}, stale, { _stale: true }));
+                            scheduleBackfill(stale, false);
+                            return;
+                        }
+                        reply(firstData || { error: 'UNKNOWN' });
+                        return;
+                    }
                     
-                    const waitMs = Number(firstData.retryAfterMs) || 0;
-                    Promise.resolve(csstatsRateNoteLimited(waitMs)).catch(() => { });
-                    reply({ error: 'RATE_LIMITED', retryAfterMs: waitMs });
-                    return;
-                }
-                const transient = !firstData || firstData.error === 'NETWORK_ERROR' || firstData.error === 'NO_RESPONSE' || firstData.error === 'UNKNOWN' || firstData.error === 'THROTTLED';
-                if (transient && stale) {
-                    reply(Object.assign({}, stale, { _stale: true }));
-                    scheduleBackfill(stale, false);
-                    return;
-                }
-                reply(firstData || { error: 'UNKNOWN' });
+                    const partialData = Object.assign({}, firstData, { partial: true });
+                    if (!silent) reply(partialData);
+                    
+                    if (firstData.auth_gated) scheduleBackfill(partialData, false);
+                    
+                    const seeded = stale ? mergeCSStatsData(stale, firstData) : firstData;
+                    cacheSet(cacheKey, {
+                        data: Object.assign({}, seeded, { partial: true }),
+                        retryAt: Date.now() + partialRetryMs
+                    }, { ttl: partialTTL, epoch: cacheBeginOp() });
+                    
+                    const detailTiming = {};
+                    return fetchCSStatsDetail(steamId, first.html, detailTiming).then((detail) => {
+                        if (detail && detail.error === 'RATE_LIMITED') csstatsRateNoteLimited(detail.retryAfterMs);
+                        const detailOk = !!(detail && !detail.error);
+                        noteTiming(profileMs, detailOk ? 'ok' : ((detail && detail.error) || 'DETAIL_ERROR'), detailTiming);
+                        const merged = detailOk ? mergeCSStatsData(seeded, detail) : seeded;
+                        
+                        if (detailOk) cacheSet(cacheKey, { data: merged }, { ttl: csTTL, epoch: cacheBeginOp() });
+                        csstatsBroadcastPartial(steamId, false);
+                        if (!firstData.auth_gated) scheduleBackfill(merged, false);
+                    }).catch(() => {
+                        noteTiming(profileMs, 'DETAIL_THROW', detailTiming);
+                        csstatsBroadcastPartial(steamId, false);
+                        if (!firstData.auth_gated) scheduleBackfill(seeded, false);
+                    });
+                }).catch(fail);
+            };
+
+            const backoffMs = await csstatsBackoffRemainingMs();
+            if (backoffMs > 0) {
+                const cachedEntry = await cacheGet(cacheKey);
+                const cached = (cachedEntry && cachedEntry.data && !cachedEntry.data.error) ? cachedEntry.data : null;
+                reply(cached || { error: 'RATE_LIMITED', retryAfterMs: backoffMs });
                 return;
             }
-            
-            const partialData = Object.assign({}, firstData, { partial: true });
-            if (!silent) reply(partialData);
-            
-            if (firstData.auth_gated) scheduleBackfill(partialData, false);
-            
-            const seeded = stale ? mergeCSStatsData(stale, firstData) : firstData;
-            cacheSet(cacheKey, {
-                data: Object.assign({}, seeded, { partial: true }),
-                retryAt: Date.now() + partialRetryMs
-            }, { ttl: partialTTL, epoch: cacheBeginOp() });
-            return fetchCSStatsDetail(steamId, first.html).then((detail) => {
-                if (detail && detail.error === 'RATE_LIMITED') csstatsRateNoteLimited(detail.retryAfterMs);
-                const detailOk = !!(detail && !detail.error);
-                const merged = detailOk ? mergeCSStatsData(seeded, detail) : seeded;
+
+            const entry = await cacheGet(cacheKey);
+            stale = (entry && entry.data && !entry.data.error) ? entry.data : null;
+
+            const freshFull = !!(entry && !(entry.data && entry.data.partial)
+                && (Date.now() - entry.ts < (entry.ttl || csTTL)));
+            if (freshFull) {
+                reply(entry.data);
+                scheduleBackfill(entry.data, true);
+                return;
+            }
+
+            const partialHit = !!(entry && entry.data && entry.data.partial
+                && (Date.now() - entry.ts < (entry.ttl || partialTTL)));
+            if (partialHit) {
+                reply(entry.data);
+                scheduleBackfill(entry.data, false);
                 
-                if (detailOk) cacheSet(cacheKey, { data: merged }, { ttl: csTTL, epoch: cacheBeginOp() });
-                csstatsBroadcastPartial(steamId, false);
-                if (!firstData.auth_gated) scheduleBackfill(merged, false);
-            }).catch(() => {
-                csstatsBroadcastPartial(steamId, false);
-                if (!firstData.auth_gated) scheduleBackfill(seeded, false);
-            });
+                if (visible !== false && Date.now() >= Number(entry.retryAt || 0)) runStaged(true);
+                return;
+            }
+
+            if (visible === false) {
+                reply(stale || { pending: true });
+                return;
+            }
+
+            if (mode === 'tab') {
+                if (stale) { replyWithBackfill(stale, true); return; }
+                return fetchCSStatsData(steamId, { profileOnly: true, timeoutMs: 3000 }).then((data) => {
+                    replyWithBackfill((data && !data.error) ? data : { pending: true }, true);
+                }).catch(() => { replyWithBackfill({ pending: true }, true); });
+            }
+
+            return runStaged(false);
         }).catch(fail);
+    }
 
-        const backoffMs = await csstatsBackoffRemainingMs();
-        if (backoffMs > 0) {
-            const cachedEntry = await cacheGet(cacheKey);
-            const cached = (cachedEntry && cachedEntry.data && !cachedEntry.data.error) ? cachedEntry.data : null;
-            reply(cached || { error: 'RATE_LIMITED', retryAfterMs: backoffMs });
-            return;
-        }
-
-        const entry = await cacheGet(cacheKey);
-        stale = (entry && entry.data && !entry.data.error) ? entry.data : null;
-
-        const freshFull = !!(entry && !(entry.data && entry.data.partial)
-            && (Date.now() - entry.ts < (entry.ttl || csTTL)));
-        if (freshFull) {
-            reply(entry.data);
-            scheduleBackfill(entry.data, true);
-            return;
-        }
-
-        const partialHit = !!(entry && entry.data && entry.data.partial
-            && (Date.now() - entry.ts < (entry.ttl || partialTTL)));
-        if (partialHit) {
-            reply(entry.data);
-            scheduleBackfill(entry.data, false);
-            
-            if (visible !== false && Date.now() >= Number(entry.retryAt || 0)) runStaged(true);
-            return;
-        }
-
-        if (visible === false) {
-            reply(stale || { pending: true });
-            return;
-        }
-
-        if (mode === 'tab') {
-            if (stale) { replyWithBackfill(stale, true); return; }
-            return fetchCSStatsData(steamId, { profileOnly: true, timeoutMs: 3000 }).then((data) => {
-                replyWithBackfill((data && !data.error) ? data : { pending: true }, true);
-            }).catch(() => { replyWithBackfill({ pending: true }, true); });
-        }
-
-        return runStaged(false);
-    }).catch(fail);
-}
-
-chrome.runtime.onMessage.addListener(( request,  sender,  sendResponse) => {
-    if (request.type === "SPS_DEBUG_EXPORT") {
+    const MSG_ROUTES_DEBUG_CACHE = {
+        "SPS_DEBUG_EXPORT": (request, sender, sendResponse) => {
 
         (async () => {
             const logs = await getDebugLogs();
@@ -231,6 +254,9 @@ chrome.runtime.onMessage.addListener(( request,  sender,  sendResponse) => {
                     csstatsBackfill: (typeof csstatsBackfillLog === 'function')
                         ? await csstatsBackfillLog().catch(() => [])
                         : [],
+                    csstatsTiming: (typeof csstatsTimingLog === 'function')
+                        ? await csstatsTimingLog().catch(() => [])
+                        : [],
                     csstatsCarrier: (typeof csstatsCarrierDiag === 'function')
                         ? await csstatsCarrierDiag().catch(() => null)
                         : null,
@@ -243,13 +269,111 @@ chrome.runtime.onMessage.addListener(( request,  sender,  sendResponse) => {
             }));
         })();
         return true;
-    }
-    if (request.type === "SPS_DEBUG_CLEAR") {
+            },
+        "SPS_DEBUG_CLEAR": (request, sender, sendResponse) => {
         clearDebugLogs();
         sendResponse( ({ success: true }));
         return;
-    }
-    if (request.type === "FETCH_FACEIT") {
+            },
+        "BIND_CSQAQ_IP": (request, sender, sendResponse) => {
+        bindCSQAQIP(request.apiKey).then(data => sendResponse({ success: true, data: data }));
+        return true;
+            },
+        "CHECK_CSQAQ_IP": (request, sender, sendResponse) => {
+        checkAndBindCSQAQ(request.apiKey).then(data => sendResponse({ success: true, data: data }));
+        return true;
+            },
+
+        "CLEAR_CACHE_DOMAIN": (request, sender, sendResponse) => {
+        const domain = String(request.domain || '');
+        const domainRes = {
+            INV: /^sps_cache_inv/,                          
+            FACEIT: /^sps_cache_faceit/,                    
+            LEETIFY: /^sps_cache_leetify/,                  
+            CSSTATS: /^sps_cache_csstats/,                  
+            PW: /^sps_cache_pw/,                            
+            F5E: /^sps_cache_f5e/,                          
+            ZH: /^sps_cache_(zhname|zhdesc)/,               
+
+            PRICES: /^sps_cache_(sdtp_|cqp_|po_|bq_|gd_|mkt_)/
+        };
+        const re = domainRes[domain];
+        if (!re) { sendResponse( ({ success: false, error: 'UNKNOWN_DOMAIN' })); return true; }
+        chrome.storage.local.get(null, (items) => {
+            const keys = Object.keys(items || {}).filter(( k) => re.test(k));
+            for (const k of keys) cacheDel(k);
+
+            if (domain === 'ZH') {
+                if (typeof zhNameResetForCacheClear === 'function') zhNameResetForCacheClear();
+                if (typeof phaseResetForCacheClear === 'function') phaseResetForCacheClear();
+            }
+            addLog(`[Cache] domain clear ${domain}: ${keys.length} keys`);
+            sendResponse( ({ success: true, cleared: keys.length, domain }));
+        });
+        return true;
+            },
+        
+        "SPS_CACHE_STATS": (request, sender, sendResponse) => {
+        const agg = () => {
+            chrome.storage.local.get(null, (items) => {
+                const domains = { INV: 0, FACEIT: 0, LEETIFY: 0, CSSTATS: 0, PW: 0, ZH: 0, PRICES: 0, F5E: 0, OTHER: 0 };
+                const domainBytes = { INV: 0, FACEIT: 0, LEETIFY: 0, CSSTATS: 0, PW: 0, ZH: 0, PRICES: 0, F5E: 0, OTHER: 0 };
+                for (const [k, v] of Object.entries(items || {})) {
+                    if (!k.startsWith(CACHE_KEY_PREFIX)) continue;
+                    const d = /^sps_cache_inv/.test(k) ? 'INV'
+                        : /^sps_cache_faceit/.test(k) ? 'FACEIT'
+                        : /^sps_cache_leetify/.test(k) ? 'LEETIFY'
+                        : /^sps_cache_csstats/.test(k) ? 'CSSTATS'
+                        : /^sps_cache_pw/.test(k) ? 'PW'
+                        : /^sps_cache_f5e/.test(k) ? 'F5E'
+                        : /^sps_cache_(zhname|zhdesc)/.test(k) ? 'ZH'
+                        
+                        : /^sps_cache_(sdtp_|cqp_|po_|bq_|gd_|mkt_)/.test(k) ? 'PRICES' : 'OTHER';
+                    domains[d]++;
+                    try { domainBytes[d] += JSON.stringify(v || '').length; } catch (e0) {  }
+                }
+                sendResponse( ({ success: true, stats: { totalBytes: lastBytes, quotaBytes: 10 * 1024 * 1024, domains, domainBytes } }));
+            });
+        };
+        let lastBytes = 0;
+        if (chrome.storage.local.getBytesInUse) {
+            try { chrome.storage.local.getBytesInUse(null, (b) => { lastBytes = typeof b === 'number' ? b : 0; agg(); }); }
+            catch (e) { agg(); }
+        } else agg();
+        return true;
+            },
+        "CLEAR_CACHE": (request, sender, sendResponse) => {
+
+        cacheClearAll('user CLEAR_CACHE').then((n) => {
+
+            _invFinalRecent.clear();
+            _invFinalInflight.clear();
+            _pwStatsInflight.clear();   
+            _f5eStatsInflight.clear();   
+            if (typeof _invSwrBusy !== 'undefined' && _invSwrBusy && typeof _invSwrBusy.clear === 'function') _invSwrBusy.clear();   
+            for (const k of Object.keys(_invPendingSince)) delete _invPendingSince[k];
+            if (typeof invResetForCacheClear === 'function') invResetForCacheClear();   
+            if (typeof steamdtResetRateLimitsForCacheClear === 'function') steamdtResetRateLimitsForCacheClear();
+            if (typeof csqaqResetRateLimitsForCacheClear === 'function') csqaqResetRateLimitsForCacheClear();   
+            
+            if (typeof csstatsCarrierCapsReset === 'function') csstatsCarrierCapsReset();
+            if (typeof csstatsTimingClear === 'function') csstatsTimingClear();
+            try { chrome.storage.session.remove([CSSTATS_BUCKET_KEY, CSSTATS_BACKOFF_KEY, CSSTATS_CAPS_KEY, CSSTATS_GATE_KEY], () => { void chrome.runtime.lastError; }); } catch (e) {  }
+            sendResponse({ success: true, cleared: n });
+        });
+        return true;
+            },
+        "TRIGGER_CSQAQ_BIND": (request, sender, sendResponse) => {
+        chrome.storage.local.get({ sps_csqaq_key: '' }, (ss) => {
+            if (ss.sps_csqaq_key) bindCSQAQIP(ss.sps_csqaq_key);
+        });
+        sendResponse({ success: true });
+        return true;
+            }
+    };
+
+    const MSG_ROUTES_FACEIT_LEETIFY = {
+        "FETCH_FACEIT": (request, sender, sendResponse) => {
 
         const cacheKey = CACHE_KEY_PREFIX + 'faceit6_' + request.steamId;
         getUserFaceitCacheTTL().then((faceitTTL) => {
@@ -279,8 +403,8 @@ chrome.runtime.onMessage.addListener(( request,  sender,  sendResponse) => {
             sendResponse({ success: true, data: { error: 'NETWORK_ERROR' } });
         });
         return true;
-    }
-    if (request.type === "FETCH_FACEIT_RANK") {
+            },
+        "FETCH_FACEIT_RANK": (request, sender, sendResponse) => {
 
         chrome.storage.sync.get({ sps_panel_cache_ttl: null, sps_faceit_cache_ttl: null }, ( s) => {
             const raw = (s && (s.sps_panel_cache_ttl ?? s.sps_faceit_cache_ttl));
@@ -306,8 +430,8 @@ chrome.runtime.onMessage.addListener(( request,  sender,  sendResponse) => {
             cacheGet(cacheKey).then(read);
         });
         return true;
-    }
-    if (request.type === "FETCH_FACEIT_HISTORY") {
+            },
+        "FETCH_FACEIT_HISTORY": (request, sender, sendResponse) => {
 
         const cacheKey = CACHE_KEY_PREFIX + 'faceit7h_' + request.steamId;
         const fastKey = CACHE_KEY_PREFIX + 'faceit7hf_' + request.steamId;
@@ -362,8 +486,8 @@ chrome.runtime.onMessage.addListener(( request,  sender,  sendResponse) => {
             p.then(sendResponse);
         });
         return true;
-    }
-    if (request.type === "FETCH_LEETIFY") {
+            },
+        "FETCH_LEETIFY": (request, sender, sendResponse) => {
 
         const handleLeetify = ( leeTTL) => {
             const cacheKey = CACHE_KEY_PREFIX + 'leetify1_' + request.steamId;
@@ -373,16 +497,41 @@ chrome.runtime.onMessage.addListener(( request,  sender,  sendResponse) => {
                     return;
                 }
                 if (entry) cacheDel(cacheKey);
+                const leeOp = cacheBeginOp();
                 const sfP = (typeof cacheSingleflight === 'function')
-                    ? cacheSingleflight('leetify1|' + request.steamId, () => fetchLeetifyData(request.steamId, request.apiKey))
-                    : fetchLeetifyData(request.steamId, request.apiKey);
-                return sfP.then(data => {
+                    ? cacheSingleflight('leetify1|' + request.steamId, () => fetchLeetifyProfile(request.steamId, request.apiKey))
+                    : fetchLeetifyProfile(request.steamId, request.apiKey);
+                return sfP.then((first) => {
+                    const data = first ? first.data : { error: 'NETWORK_ERROR', has_leetify: false };
 
                     const neg = data && (data.error === 'NOT_FOUND' || data.error === 'BAD_KEY');
-                    if (data && ((data.has_leetify && !data.error) || neg)) {
-                        cacheSet(cacheKey, { data }, { ttl: neg ? 30 * 60e3 : leeTTL, epoch: cacheBeginOp() });
+                    if (!first || !first.profile || (data && data.error)) {
+                        if (neg) cacheSet(cacheKey, { data }, { ttl: 30 * 60e3, epoch: leeOp });
+                        sendResponse({ success: true, data });
+                        return;
                     }
-                    sendResponse({ success: true, data: data });
+                    
+                    const partialData = Object.assign({}, data, { partial: true });
+                    cacheSet(cacheKey, { data: partialData }, { ttl: 60e3, epoch: leeOp });
+                    sendResponse({ success: true, data: partialData });
+                    const key = (typeof request.apiKey === 'string') ? request.apiKey.trim() : '';
+                    const runTail = () => fetchLeetifyAgg(request.steamId, key, first.profile.ranks, first.profile.recent_matches)
+                        .then((agg) => {
+                            const hasAgg = !!(agg && (agg.kd !== undefined || agg.hs !== undefined || agg.adr !== undefined || (Array.isArray(agg.rows) && agg.rows.length > 0)));
+                            if (!hasAgg) return;   
+                            const fullData = buildLeetifyPayload(request.steamId, first.profile, agg);
+                            
+                            if (cacheSet(cacheKey, { data: fullData }, { ttl: leeTTL, epoch: leeOp }) === false) return;
+                            const msg = { type: 'LEETIFY_PARTIAL', steamId: String(request.steamId || '') };
+                            try {
+                                if (typeof embedBroadcastToTabs === 'function') { embedBroadcastToTabs(msg); return; }
+                            } catch (e) {  }
+                            try { chrome.runtime.sendMessage(msg).catch(() => {}); } catch (e) {}
+                        });
+                    const tailP = (typeof cacheSingleflight === 'function')
+                        ? cacheSingleflight('leetify1_agg|' + request.steamId, runTail)
+                        : runTail();
+                    tailP.catch(() => {});
                 }).catch(() => {
                     sendResponse({ success: true, data: { error: 'NETWORK_ERROR' } });
                 });
@@ -399,8 +548,11 @@ chrome.runtime.onMessage.addListener(( request,  sender,  sendResponse) => {
             handleLeetify(30 * 60e3);
         }
         return true;
-    }
-    if (request.type === "CSSTATS_CLAIM") {
+            }
+    };
+
+    const MSG_ROUTES_CSSTATS = {
+        "CSSTATS_CLAIM": (request, sender, sendResponse) => {
 
         const claimSid = String(request.steamId || '');
         if (!/^\d{17}$/.test(claimSid)) {
@@ -415,8 +567,8 @@ chrome.runtime.onMessage.addListener(( request,  sender,  sendResponse) => {
             });
         }).catch(() => sendResponse({ success: true, role: null, steamId: claimSid }));
         return true;
-    }
-    if (request.type === "CSSTATS_TAB_ROLE") {
+            },
+        "CSSTATS_TAB_ROLE": (request, sender, sendResponse) => {
 
         const tabId = sender && sender.tab ? sender.tab.id : 0;
         csstatsTabRoleFor(tabId).then((role) => {
@@ -430,8 +582,8 @@ chrome.runtime.onMessage.addListener(( request,  sender,  sendResponse) => {
             sendResponse({ success: true, role: null, steamId: '', returnUrl: '' });
         });
         return true;
-    }
-    if (request.type === "CSSTATS_ARM_HEAL") {
+            },
+        "CSSTATS_ARM_HEAL": (request, sender, sendResponse) => {
 
         const tabId = sender && sender.tab ? sender.tab.id : 0;
         const sid = String(request.steamId || '');
@@ -445,8 +597,30 @@ chrome.runtime.onMessage.addListener(( request,  sender,  sendResponse) => {
             sendResponse({ success: false });
         });
         return true;
-    }
-    if (request.type === "CSSTATS_ACTIVATE_TAB") {
+            },
+        "CSSTATS_VERIFY_OPEN": (request, sender, sendResponse) => {
+        
+        const sid = String(request.steamId || '');
+        if (!/^\d{17}$/.test(sid)) {
+            sendResponse({ success: false, error: 'BAD_STEAMID' });
+            return true;
+        }
+        const senderWinId = (sender && sender.tab && sender.tab.windowId) ? sender.tab.windowId : 0;
+        csstatsOpenVerifyWindow(sid, {
+            url: request.url,
+            senderWindowId: senderWinId,
+            originBounds: request.originBounds,
+            reason: request.reason || 'heal',
+            isCef: request.cef === true,
+            isOverlay: request.overlay === true
+        }).then((r) => {
+            sendResponse({ success: !!(r && r.ok), reused: !!(r && r.reused), error: (r && !r.ok) ? r.reason : undefined });
+        }).catch(() => {
+            sendResponse({ success: false, error: 'VERIFY_OPEN_FAILED' });
+        });
+        return true;
+            },
+        "CSSTATS_ACTIVATE_TAB": (request, sender, sendResponse) => {
         
         const tabId = sender && sender.tab ? sender.tab.id : 0;
         csstatsTabActivate(tabId).then((ok) => {
@@ -455,12 +629,12 @@ chrome.runtime.onMessage.addListener(( request,  sender,  sendResponse) => {
             sendResponse({ success: false, error: 'ACTIVATE_FAILED' });
         });
         return true;
-    }
-    if (request.type === "FETCH_CSSTATS") {
+            },
+        "FETCH_CSSTATS": (request, sender, sendResponse) => {
         csstatsFetchThenBackfill(String(request.steamId || ''), request.visible, sendResponse, request.cef === true, request.overlay === true);
         return true;
-    }
-    if (request.type === "CSSTATS_PAGE_SYNC") {
+            },
+        "CSSTATS_PAGE_SYNC": (request, sender, sendResponse) => {
         
         const sid = String(request.steamId || '');
         if (!/^\d{17}$/.test(sid)) {
@@ -518,8 +692,8 @@ chrome.runtime.onMessage.addListener(( request,  sender,  sendResponse) => {
             finish(merged);
         }).catch(() => finish(data));
         return true;
-    }
-    if (request.type === "CLOSE_CURRENT_TAB") {
+            },
+        "CLOSE_CURRENT_TAB": (request, sender, sendResponse) => {
         if (sender && sender.tab && sender.tab.id) {
             try {
                 chrome.tabs.remove(sender.tab.id, () => { void chrome.runtime.lastError; });
@@ -527,8 +701,11 @@ chrome.runtime.onMessage.addListener(( request,  sender,  sendResponse) => {
         }
         sendResponse({ success: true });
         return true;
-    }
-    if (request.type === "FETCH_INVENTORY_PREVIEW") {
+            }
+    };
+
+    const MSG_ROUTES_INVENTORY = {
+        "FETCH_INVENTORY_PREVIEW": (request, sender, sendResponse) => {
 
         chrome.storage.sync.get({
             sps_inv_source: 'steam', sps_language: 'zh', sps_csqaq_plat: '1', sps_steamdt_plat: 'buff'
@@ -537,9 +714,8 @@ chrome.runtime.onMessage.addListener(( request,  sender,  sendResponse) => {
                 .then(data => sendResponse( ({ success: true, data })));
         });
         return true;
-    }
-
-    if (request.type === "FETCH_INVENTORY") {
+            },
+        "FETCH_INVENTORY": (request, sender, sendResponse) => {
         
         chrome.storage.sync.get({
             sps_inv_source: 'steam', sps_language: 'zh',
@@ -592,104 +768,12 @@ chrome.runtime.onMessage.addListener(( request,  sender,  sendResponse) => {
             });
         });
         return true;
-    }
-
-    if (request.type === "BIND_CSQAQ_IP") {
-        bindCSQAQIP(request.apiKey).then(data => sendResponse({ success: true, data: data }));
-        return true;
-    }
-    if (request.type === "CHECK_CSQAQ_IP") {
-        checkAndBindCSQAQ(request.apiKey).then(data => sendResponse({ success: true, data: data }));
-        return true;
-    }
-
-    if (request.type === "CLEAR_CACHE_DOMAIN") {
-        const domain = String(request.domain || '');
-        const domainRes = {
-            INV: /^sps_cache_inv/,                          
-            FACEIT: /^sps_cache_faceit/,                    
-            LEETIFY: /^sps_cache_leetify/,                  
-            CSSTATS: /^sps_cache_csstats/,                  
-            PW: /^sps_cache_pw/,                            
-            F5E: /^sps_cache_f5e/,                          
-            ZH: /^sps_cache_(zhname|zhdesc)/,               
-
-            PRICES: /^sps_cache_(sdtp_|cqp_|po_|bq_|gd_|mkt_)/
-        };
-        const re = domainRes[domain];
-        if (!re) { sendResponse( ({ success: false, error: 'UNKNOWN_DOMAIN' })); return true; }
-        chrome.storage.local.get(null, (items) => {
-            const keys = Object.keys(items || {}).filter(( k) => re.test(k));
-            for (const k of keys) cacheDel(k);
-
-            if (domain === 'ZH') {
-                if (typeof zhNameResetForCacheClear === 'function') zhNameResetForCacheClear();
-                if (typeof phaseResetForCacheClear === 'function') phaseResetForCacheClear();
             }
-            addLog(`[Cache] domain clear ${domain}: ${keys.length} keys`);
-            sendResponse( ({ success: true, cleared: keys.length, domain }));
-        });
-        return true;
-    }
-    
-    if (request.type === "SPS_CACHE_STATS") {
-        const agg = () => {
-            chrome.storage.local.get(null, (items) => {
-                const domains = { INV: 0, FACEIT: 0, LEETIFY: 0, CSSTATS: 0, PW: 0, ZH: 0, PRICES: 0, F5E: 0, OTHER: 0 };
-                const domainBytes = { INV: 0, FACEIT: 0, LEETIFY: 0, CSSTATS: 0, PW: 0, ZH: 0, PRICES: 0, F5E: 0, OTHER: 0 };
-                for (const [k, v] of Object.entries(items || {})) {
-                    if (!k.startsWith(CACHE_KEY_PREFIX)) continue;
-                    const d = /^sps_cache_inv/.test(k) ? 'INV'
-                        : /^sps_cache_faceit/.test(k) ? 'FACEIT'
-                        : /^sps_cache_leetify/.test(k) ? 'LEETIFY'
-                        : /^sps_cache_csstats/.test(k) ? 'CSSTATS'
-                        : /^sps_cache_pw/.test(k) ? 'PW'
-                        : /^sps_cache_f5e/.test(k) ? 'F5E'
-                        : /^sps_cache_(zhname|zhdesc)/.test(k) ? 'ZH'
-                        
-                        : /^sps_cache_(sdtp_|cqp_|po_|bq_|gd_|mkt_)/.test(k) ? 'PRICES' : 'OTHER';
-                    domains[d]++;
-                    try { domainBytes[d] += JSON.stringify(v || '').length; } catch (e0) {  }
-                }
-                sendResponse( ({ success: true, stats: { totalBytes: lastBytes, quotaBytes: 10 * 1024 * 1024, domains, domainBytes } }));
-            });
-        };
-        let lastBytes = 0;
-        if (chrome.storage.local.getBytesInUse) {
-            try { chrome.storage.local.getBytesInUse(null, (b) => { lastBytes = typeof b === 'number' ? b : 0; agg(); }); }
-            catch (e) { agg(); }
-        } else agg();
-        return true;
-    }
-    if (request.type === "CLEAR_CACHE") {
+    };
 
-        cacheClearAll('user CLEAR_CACHE').then((n) => {
-
-            _invFinalRecent.clear();
-            _invFinalInflight.clear();
-            _pwStatsInflight.clear();   
-            _f5eStatsInflight.clear();   
-            if (typeof _invSwrBusy !== 'undefined' && _invSwrBusy && typeof _invSwrBusy.clear === 'function') _invSwrBusy.clear();   
-            for (const k of Object.keys(_invPendingSince)) delete _invPendingSince[k];
-            if (typeof invResetForCacheClear === 'function') invResetForCacheClear();   
-            if (typeof steamdtResetRateLimitsForCacheClear === 'function') steamdtResetRateLimitsForCacheClear();
-            if (typeof csqaqResetRateLimitsForCacheClear === 'function') csqaqResetRateLimitsForCacheClear();   
-            
-            if (typeof csstatsCarrierCapsReset === 'function') csstatsCarrierCapsReset();
-            try { chrome.storage.session.remove([CSSTATS_BUCKET_KEY, CSSTATS_BACKOFF_KEY, CSSTATS_CAPS_KEY, CSSTATS_GATE_KEY], () => { void chrome.runtime.lastError; }); } catch (e) {  }
-            sendResponse({ success: true, cleared: n });
-        });
-        return true;
-    }
-    if (request.type === "TRIGGER_CSQAQ_BIND") {
-        chrome.storage.local.get({ sps_csqaq_key: '' }, (ss) => {
-            if (ss.sps_csqaq_key) bindCSQAQIP(ss.sps_csqaq_key);
-        });
-        sendResponse({ success: true });
-        return true;
-    }
-    if (request.type === "FETCH_PW_STATS") {
-        chrome.storage.sync.get({ sps_cache_ttl: 5, sps_pw_base_seasons: 25 }, ( s) => {
+    const MSG_ROUTES_PW = {
+        "FETCH_PW_STATS": (request, sender, sendResponse) => {
+        chrome.storage.sync.get({ sps_cache_ttl: 5 }, ( s) => {
             const cacheTTL = (parseInt(s.sps_cache_ttl) || 5) * 60000;
 
             const cacheKey = CACHE_KEY_PREFIX + 'pw7_' + request.steamId;
@@ -740,7 +824,7 @@ chrome.runtime.onMessage.addListener(( request,  sender,  sendResponse) => {
                     setTimeout(() => { if (_pwStatsInflight.get(sid) === slot) _pwStatsInflight.delete(sid); }, 0);
                 };
                 slot.p = new Promise((resolve) => {
-                    fetchPWStats(sid, s.sps_pw_base_seasons, ( phase2) => {
+                    fetchPWStats(sid, ( phase2) => {
                         
                         deliverPhase2(phase2);
                         releaseSlot();   
@@ -781,8 +865,8 @@ chrome.runtime.onMessage.addListener(( request,  sender,  sendResponse) => {
             });
         });
         return true;
-    }
-    if (request.type === "FETCH_PW_SEASON") {
+            },
+        "FETCH_PW_SEASON": (request, sender, sendResponse) => {
         chrome.storage.sync.get({ sps_cache_ttl: 5 }, ( s) => {
             const cacheTTL = (parseInt(s.sps_cache_ttl) || 5) * 60000;
             const cacheKey = CACHE_KEY_PREFIX + 'pwse_' + request.steamId + '_' + request.seasonId;
@@ -805,8 +889,8 @@ chrome.runtime.onMessage.addListener(( request,  sender,  sendResponse) => {
             });
         });
         return true;
-    }
-    if (request.type === "CLEAR_PW_CACHE") {
+            },
+        "CLEAR_PW_CACHE": (request, sender, sendResponse) => {
         chrome.storage.local.get(null, ( items) => {
             const sid = String(request.steamId || '');
             const keys = Object.keys(items).filter(k =>
@@ -837,8 +921,8 @@ chrome.runtime.onMessage.addListener(( request,  sender,  sendResponse) => {
             sendResponse({ success: true, cleared: allKeys.length });
         });
         return true;
-    }
-    if (request.type === "FETCH_PW_BAN") {
+            },
+        "FETCH_PW_BAN": (request, sender, sendResponse) => {
         chrome.storage.sync.get({ sps_cache_ttl: 5 }, ( s) => {
             const cacheTTL = (parseInt(s.sps_cache_ttl) || 5) * 60000;
             const cacheKey = CACHE_KEY_PREFIX + 'pwb_' + request.steamId;
@@ -855,13 +939,13 @@ chrome.runtime.onMessage.addListener(( request,  sender,  sendResponse) => {
             });
         });
         return true;
-    }
-    if (request.type === "SEARCH_PW_USER") {
+            },
+        "SEARCH_PW_USER": (request, sender, sendResponse) => {
         searchPWUser(request.keyword).then(data => sendResponse({ success: true, data: data }));
         return true;
-    }
+            },
 
-    if (request.type === "VERIFY_PW_TOKEN") {
+        "VERIFY_PW_TOKEN": (request, sender, sendResponse) => {
         const c = pwDetailCreds(request);
         verifyPWCreds(c.token, c.mySteamId).then(( data) => {
             
@@ -873,8 +957,8 @@ chrome.runtime.onMessage.addListener(( request,  sender,  sendResponse) => {
             sendResponse({ success: !data.error, data });
         });
         return true;
-    }
-    if (request.type === "PW_TOKEN_STATUS") {
+            },
+        "PW_TOKEN_STATUS": (request, sender, sendResponse) => {
 
         chrome.storage.sync.get({ sps_pw_detail: false, ...pwSidKeys() }, ( s) => {
             chrome.storage.local.get({ sps_pw_token: '', sps_pw_verify: null }, ( l) => {
@@ -897,26 +981,26 @@ chrome.runtime.onMessage.addListener(( request,  sender,  sendResponse) => {
             });
         });
         return true;
-    }
+            },
 
-    if (request.type === "PW_TOKEN_CAPTURE") {
+        "PW_TOKEN_CAPTURE": (request, sender, sendResponse) => {
         pwCaptureToken(request.token, request.steamid, request.source).then(( r) => sendResponse(r));
         return true;
-    }
-    if (request.type === "PW_STEAMID_HINT") {
+            },
+        "PW_STEAMID_HINT": (request, sender, sendResponse) => {
 
         pwNoteMySteamId(String(request.steamid || '')).then(( id) => sendResponse({ success: true, mySteamId: id || '' }));
         return true;
-    }
-    if (request.type === "PW_TOKEN_CLEAR") {
+            },
+        "PW_TOKEN_CLEAR": (request, sender, sendResponse) => {
 
         chrome.storage.local.set({ sps_pw_token: '', sps_pw_verify: null }, () => {
             addLog('[PW] 登录凭证已清除（设置页）');
             sendResponse({ success: true });
         });
         return true;
-    }
-    if (request.type === "PW_CAPTURE_PING") {
+            },
+        "PW_CAPTURE_PING": (request, sender, sendResponse) => {
 
         const shape = [];
         if (request.route) shape.push('route=' + String(request.route).slice(0, 40));
@@ -925,8 +1009,8 @@ chrome.runtime.onMessage.addListener(( request,  sender,  sendResponse) => {
         addLog(`[PW] 捕获探针命中 partner 页 page=${String(request.page || '').slice(0, 80)}${shape.length ? ' ' + shape.join(' ') : ''}`);
         sendResponse({ success: true });
         return true;
-    }
-    if (request.type === "FETCH_PW_MATCHLIST") {
+            },
+        "FETCH_PW_MATCHLIST": (request, sender, sendResponse) => {
 
         chrome.storage.sync.get({ sps_cache_ttl: 5, sps_pw_detail: false, ...pwSidKeys() }, ( s) => {
             chrome.storage.local.get({ sps_pw_token: '' }, ( l) => {
@@ -951,9 +1035,9 @@ chrome.runtime.onMessage.addListener(( request,  sender,  sendResponse) => {
             });
         });
         return true;
-    }
+            },
 
-    if (request.type === "FETCH_PW_MATCHDETAILS") {
+        "FETCH_PW_MATCHDETAILS": (request, sender, sendResponse) => {
         chrome.storage.sync.get({ sps_pw_detail: false, ...pwSidKeys() }, ( s) => {
             chrome.storage.local.get({ sps_pw_token: '' }, ( l) => {
                 const c = pwDetailCreds({ ...s, ...l });
@@ -993,8 +1077,8 @@ chrome.runtime.onMessage.addListener(( request,  sender,  sendResponse) => {
             });
         });
         return true;
-    }
-    if (request.type === "FETCH_PW_ROSTER") {
+            },
+        "FETCH_PW_ROSTER": (request, sender, sendResponse) => {
 
         (async () => {
             try {
@@ -1014,8 +1098,8 @@ chrome.runtime.onMessage.addListener(( request,  sender,  sendResponse) => {
             }
         })();
         return true;
-    }
-    if (request.type === "PW_DEMO_LINK") {
+            },
+        "PW_DEMO_LINK": (request, sender, sendResponse) => {
 
         const mtime = request.matchTime;
         if (pwIsDemoExpired(mtime)) {
@@ -1037,9 +1121,12 @@ chrome.runtime.onMessage.addListener(( request,  sender,  sendResponse) => {
             });
         });
         return true;
-    }
+            }
+    };
 
-    if (request.type === __S_background_message_js(0)) {
+    const MSG_ROUTES_F5E = {
+
+        [__S_background_message_js(0)]: (request, sender, sendResponse) => {
 
         f5eScanJwtCookie().then(( jwt) => {
             if (jwt) {
@@ -1055,8 +1142,8 @@ chrome.runtime.onMessage.addListener(( request,  sender,  sendResponse) => {
             sendResponse({ success: true, token: '', source: 'none' });
         });
         return true;
-    }
-    if (request.type === "FETCH_F5E_STATS") {
+            },
+        "FETCH_F5E_STATS": (request, sender, sendResponse) => {
 
         chrome.storage.sync.get({ sps_cache_ttl: 5 }, ( s) => {
             const cacheTTL = (parseInt(s.sps_cache_ttl) || 5) * 60000;
@@ -1167,8 +1254,8 @@ chrome.runtime.onMessage.addListener(( request,  sender,  sendResponse) => {
             });
         });
         return true;
-    }
-    if (request.type === "FETCH_F5E_BAN") {
+            },
+        "FETCH_F5E_BAN": (request, sender, sendResponse) => {
 
         chrome.storage.sync.get({ sps_cache_ttl: 5 }, ( s) => {
             const cacheTTL = (parseInt(s.sps_cache_ttl) || 5) * 60000;
@@ -1189,8 +1276,8 @@ chrome.runtime.onMessage.addListener(( request,  sender,  sendResponse) => {
             });
         });
         return true;
-    }
-    if (request.type === "FETCH_F5E_SEASON") {
+            },
+        "FETCH_F5E_SEASON": (request, sender, sendResponse) => {
 
         chrome.storage.sync.get({ sps_cache_ttl: 5 }, ( s) => {
             const cacheTTL = (parseInt(s.sps_cache_ttl) || 5) * 60000;
@@ -1214,8 +1301,8 @@ chrome.runtime.onMessage.addListener(( request,  sender,  sendResponse) => {
             });
         });
         return true;
-    }
-    if (request.type === "FETCH_F5E_MORE") {
+            },
+        "FETCH_F5E_MORE": (request, sender, sendResponse) => {
 
         (async () => {
             try {
@@ -1229,8 +1316,8 @@ chrome.runtime.onMessage.addListener(( request,  sender,  sendResponse) => {
             }
         })();
         return true;
-    }
-    if (request.type === "FETCH_F5E_KD") {
+            },
+        "FETCH_F5E_KD": (request, sender, sendResponse) => {
 
         (async () => {
             const tabId = sender && sender.tab && sender.tab.id != null ? sender.tab.id : null;
@@ -1249,8 +1336,8 @@ chrome.runtime.onMessage.addListener(( request,  sender,  sendResponse) => {
             }
         })();
         return true;
-    }
-    if (request.type === "FETCH_F5E_HS") {
+            },
+        "FETCH_F5E_HS": (request, sender, sendResponse) => {
 
         (async () => {
 
@@ -1288,8 +1375,8 @@ chrome.runtime.onMessage.addListener(( request,  sender,  sendResponse) => {
             });
         })();
         return true;
-    }
-    if (request.type === "FETCH_F5E_ROSTER") {
+            },
+        "FETCH_F5E_ROSTER": (request, sender, sendResponse) => {
 
         (async () => {
             try {
@@ -1300,8 +1387,8 @@ chrome.runtime.onMessage.addListener(( request,  sender,  sendResponse) => {
             }
         })();
         return true;
-    }
-    if (request.type === "FETCH_F5E_ADVANCED") {
+            },
+        "FETCH_F5E_ADVANCED": (request, sender, sendResponse) => {
 
         (async () => {
             try {
@@ -1313,8 +1400,8 @@ chrome.runtime.onMessage.addListener(( request,  sender,  sendResponse) => {
             }
         })();
         return true;
-    }
-    if (request.type === "CLEAR_F5E_CACHE") {
+            },
+        "CLEAR_F5E_CACHE": (request, sender, sendResponse) => {
 
         chrome.storage.local.get(null, ( items) => {
 
@@ -1357,8 +1444,8 @@ chrome.runtime.onMessage.addListener(( request,  sender,  sendResponse) => {
             sendResponse({ success: true, cleared: allKeys.length });
         });
         return true;
-    }
-    if (request.type === "FETCH_F5E_CONTACT") {
+            },
+        "FETCH_F5E_CONTACT": (request, sender, sendResponse) => {
 
         fetchF5eContact(request.steamId, request.uuid, request.domain).then(( data) => {
             sendResponse({ success: !!(data && data.success), data });
@@ -1366,12 +1453,12 @@ chrome.runtime.onMessage.addListener(( request,  sender,  sendResponse) => {
             sendResponse({ success: false, error: 'F5E_CONTACT_FAILED' });
         });
         return true;
-    }
-    if (request.type === "SEARCH_F5E_USER") {
+            },
+        "SEARCH_F5E_USER": (request, sender, sendResponse) => {
         f5eSearchUser(request.keyword).then(data => sendResponse({ success: true, data: data }));
         return true;
-    }
-    if (request.type === __S_background_message_js(1)) {
+            },
+        [__S_background_message_js(1)]: (request, sender, sendResponse) => {
         
         f5eReadToken().then(( token) => {
             let ok = false;
@@ -1395,14 +1482,14 @@ chrome.runtime.onMessage.addListener(( request,  sender,  sendResponse) => {
             });
         });
         return true;
-    }
-    if (request.type === "F5E_CAPTURE_PING") {
+            },
+        "F5E_CAPTURE_PING": (request, sender, sendResponse) => {
 
         if (typeof f5eCapturePing === 'function') { try { f5eCapturePing(request.census); } catch (e0) {  } }
         sendResponse({ success: true });
         return true;
-    }
-    if (request.type === __S_background_message_js(2)) {
+            },
+        [__S_background_message_js(2)]: (request, sender, sendResponse) => {
         
         const t = String(request.token || '').trim();
 
@@ -1416,14 +1503,30 @@ chrome.runtime.onMessage.addListener(( request,  sender,  sendResponse) => {
             sendResponse({ success: true, stored: !!t, changed: wrote });
         }).catch(() => sendResponse({ success: true, stored: !!t }));
         return true;
-    }
-    if (request.type === __S_background_message_js(3)) {
+            },
+        [__S_background_message_js(3)]: (request, sender, sendResponse) => {
         chrome.storage.local.remove(__S_background_message_js(4), () => {
             
             if (typeof f5eResetJwtCache === 'function') { try { f5eResetJwtCache(); } catch (e0) {  } }
             sendResponse({ success: true });
         });
         return true;
-    }
-});
+            }
+    };
 
+    const MSG_ROUTES = Object.assign(
+        {},
+        MSG_ROUTES_DEBUG_CACHE,
+        MSG_ROUTES_FACEIT_LEETIFY,
+        MSG_ROUTES_CSSTATS,
+        MSG_ROUTES_INVENTORY,
+        MSG_ROUTES_PW,
+        MSG_ROUTES_F5E
+    );
+
+    chrome.runtime.onMessage.addListener(( request,  sender,  sendResponse) => {
+        const type = request && request.type;
+        const handler = type && Object.prototype.hasOwnProperty.call(MSG_ROUTES, type) ?  (MSG_ROUTES)[type] : null;
+        if (handler) return handler(request, sender, sendResponse);
+    });
+})();

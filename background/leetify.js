@@ -217,24 +217,29 @@ function buildLeetifyPayload(steamId, p, agg) {
     };
 }
 
-async function fetchLeetifyData(steamId, apiKey) {
-    if (!steamId) return { error: 'NOT_FOUND', has_leetify: false };
+async function fetchLeetifyProfile(steamId, apiKey) {
+    if (!steamId) return { data: { error: 'NOT_FOUND', has_leetify: false }, profile: null };
     const key = (typeof apiKey === 'string') ? apiKey.trim() : '';
     try {
         const r = await fetchWithTimeout(LEE_API + '/v3/profile?steam64_id=' + encodeURIComponent(steamId), { headers: leetifyHeaders(key) }, 9000);
         if (r.status === 404) {
             let ok = null;
-            if (key) {
-                ok = await leetifyValidateKey(key);
-            }
-            return { error: ok === false ? 'BAD_KEY' : 'NOT_FOUND', has_leetify: false };
+            if (key) ok = await leetifyValidateKey(key);
+            return { data: { error: ok === false ? 'BAD_KEY' : 'NOT_FOUND', has_leetify: false }, profile: null };
         }
-        if (r.status === 401) return { error: 'BAD_KEY', has_leetify: false };
-        if (r.status === 429) return { error: 'HTTP 429', has_leetify: false };
-        if (!r.ok) return { error: 'HTTP ' + r.status, has_leetify: false };
+        if (r.status === 401) return { data: { error: 'BAD_KEY', has_leetify: false }, profile: null };
+        if (r.status === 429) return { data: { error: 'HTTP 429', has_leetify: false }, profile: null };
+        if (!r.ok) return { data: { error: 'HTTP ' + r.status, has_leetify: false }, profile: null };
         const p = await r.json().catch(() => null);
-        if (!p || typeof p !== 'object') return { error: 'NOT_FOUND', has_leetify: false };
-        const agg = await fetchLeetifyAgg(steamId, key, p.ranks, p.recent_matches).catch(() => ({}));
-        return buildLeetifyPayload(steamId, p, agg);
-    } catch (e) { return { error: 'NETWORK_ERROR', has_leetify: false }; }
+        if (!p || typeof p !== 'object') return { data: { error: 'NOT_FOUND', has_leetify: false }, profile: null };
+        return { data: buildLeetifyPayload(steamId, p, {}), profile: p };
+    } catch (e) { return { data: { error: 'NETWORK_ERROR', has_leetify: false }, profile: null }; }
+}
+
+async function fetchLeetifyData(steamId, apiKey) {
+    const first = await fetchLeetifyProfile(steamId, apiKey);
+    if (!first.profile) return first.data;
+    const key = (typeof apiKey === 'string') ? apiKey.trim() : '';
+    const agg = await fetchLeetifyAgg(steamId, key, first.profile.ranks, first.profile.recent_matches).catch(() => ({}));
+    return buildLeetifyPayload(steamId, first.profile, agg);
 }

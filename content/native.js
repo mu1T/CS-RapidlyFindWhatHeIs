@@ -979,9 +979,14 @@
             renderNativeFaceit(block, steamID, response && response.success ? response.data : { error: 'UNKNOWN' }, txt, settings);
         });
         if (settings.sps_show_leetify !== false) {
-            safeSendMessage({ type: 'FETCH_LEETIFY', steamId: steamID, apiKey: settings.sps_leetify_key }, (response) => {
-                renderNativeLeetify(block, steamID, response && response.success ? response.data : { error: 'UNKNOWN' }, txt);
-            });
+            const fetchAndRenderLeetify = () => {
+                safeSendMessage({ type: 'FETCH_LEETIFY', steamId: steamID, apiKey: settings.sps_leetify_key }, (response) => {
+                    if (!block.isConnected) return;
+                    renderNativeLeetify(block, steamID, response && response.success ? response.data : { error: 'UNKNOWN' }, txt);
+                });
+            };
+            if (typeof spsRegisterLeetifyCard === 'function') spsRegisterLeetifyCard(steamID, fetchAndRenderLeetify);
+            fetchAndRenderLeetify();
         }
         if (settings.sps_show_csstats !== false) {
             const fetchAndRenderCSStats = () => {

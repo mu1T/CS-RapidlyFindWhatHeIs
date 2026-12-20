@@ -17,6 +17,8 @@
 
     let isHealFlow = false;
     let isSilentMode = false;
+    let isVerifyPopup = false;
+    let verifyHintShown = false;
     
     let healReturnUrl = '';
     
@@ -60,6 +62,8 @@
             healReturnUrl = info.returnUrl;
         } else if (info.role === 'silent') {
             isSilentMode = true;
+        } else if (info.role === 'verify') {
+            isVerifyPopup = true;
         } else {
             return;
         }
@@ -619,6 +623,8 @@
                         if (!isMatchesView || hasSyncedMatches || pollCount >= 24) {
                             showSyncBanner();
                         }
+                    } else if (resp && resp.success && isVerifyPopup) {
+                        showNoticeBanner('验证通过，已同步数据，正在关闭小窗…');
                     } else if (resp && resp.success && isSilentMode && activateAsked) {
                         
                         showNoticeBanner('已同步，正在关闭标签页…');
@@ -643,6 +649,11 @@
         pollCount++;
         refreshMatchesView();
 
+        if (isVerifyPopup && !verifyHintShown && isCloudflareChallenged()) {
+            verifyHintShown = true;
+            showNoticeBanner('请在此小窗完成人机验证，通过后会自动同步并关闭');
+        }
+        
         if (isSilentMode) {
             if (isCloudflareChallenged()) {
                 if (!challengeSince) challengeSince = Date.now();
@@ -691,7 +702,7 @@
 
         if (isStatsDataReady()) {
             performSync();
-        } else if (pollCount >= MAX_POLLS) {
+        } else if (pollCount >= MAX_POLLS && !(isVerifyPopup && isCloudflareChallenged())) {
             
             performSync();
         }

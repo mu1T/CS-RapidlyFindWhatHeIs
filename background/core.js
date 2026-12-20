@@ -43,7 +43,7 @@ async function getUserFaceitCacheTTL() {
     });
 }
 
-const SPS_BUILD = '20261102-md-v1.12.6';   
+const SPS_BUILD = '20261220-md-v1.12.7';   
 function addLog(msg) {
     if (!SPS_BUILD_LOGGED) { SPS_BUILD_LOGGED = true; console.log('[SPS] background build: ' + SPS_BUILD); }
     const timestamp = new Date().toLocaleTimeString();
@@ -61,10 +61,14 @@ function storageSetCache(obj, allowRetry = true) {
     chrome.storage.local.set(obj, () => {
         if (!chrome.runtime.lastError || !allowRetry) return;
         chrome.storage.local.get(null, ( items) => {
-            const entries = Object.entries(items || {})
+            const allEntries = Object.entries(items || {})
                 .filter(([k, v]) => k.startsWith(CACHE_KEY_PREFIX) && v && typeof v === 'object')
                 .map(([k, v]) => [k, v.ts || 0]);   
-            if (!entries.length) return;
+            if (!allEntries.length) return;
+
+            const isImmutable = ( k) => (typeof cacheClassForKey === 'function' && typeof CACHE_CLASS !== 'undefined' && cacheClassForKey(k) === CACHE_CLASS.STATIC_IMMUTABLE);
+            const evictable = allEntries.filter(([k]) => !isImmutable(k));
+            const entries = evictable.length ? evictable : allEntries;
             entries.sort((a, b) => a[1] - b[1]);
             const drop = entries.slice(0, Math.ceil(entries.length * 0.25)).map(([k]) => k);
             chrome.storage.local.remove(drop, () => storageSetCache(obj, false));

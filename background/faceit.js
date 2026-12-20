@@ -69,13 +69,14 @@ async function fetchFaceitData(steamId, apiKey) {
             return { error: "NO_CS2", has_faceit: true, nickname: baseData.nickname || '' };
         }
 
-        const stats = await fetchWithTimeout(`https://open.faceit.com/data/v4/players/${baseData.player_id}/stats/cs2`, { headers }, 9000);
-        const statsData = stats.ok ? await stats.json() : {};
-        const life = statsData.lifetime || {};
-
         const region = baseData.games.cs2.region || '';
         const country = baseData.country || '';
-        const ranks = await fetchFaceitRanks(baseData.player_id, region, country, apiKey);
+        const [stats, ranks] = await Promise.all([
+            fetchWithTimeout(`https://open.faceit.com/data/v4/players/${baseData.player_id}/stats/cs2`, { headers }, 9000),
+            fetchFaceitRanks(baseData.player_id, region, country, apiKey)
+        ]);
+        const statsData = stats.ok ? await stats.json() : {};
+        const life = statsData.lifetime || {};
         return {
             has_faceit: true, nickname: baseData.nickname, url: baseData.faceit_url.replace('{lang}', 'en'), country: baseData.country,
             level: baseData.games.cs2.skill_level, elo: baseData.games.cs2.faceit_elo, region: baseData.games.cs2.region,

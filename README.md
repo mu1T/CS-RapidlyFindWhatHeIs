@@ -3,7 +3,7 @@
 在 Steam 个人资料页（`steamcommunity.com/id/*`、`steamcommunity.com/profiles/*`）上叠加 CS2 选手成分与战绩面板：
 支持在资料页侧栏或内嵌卡片中直观展现玩家在 **完美世界竞技平台**、**5E 对战平台**、**FACEIT**、**Leetify**、**CSStats** 的段位、评分、比赛记录与封禁状态，并支持 **CSQAQ / SteamDT** 饰品库存人民币估值与各平台行情对比。
 
-> **版本**：v1.12.6（以同目录下 `manifest.json` 中的 `version` 为准）  
+> **版本**：v1.12.7（以同目录下 `manifest.json` 中的 `version` 为准）  
 > **运行架构**：WebExtension Manifest V3 原生架构，Chromium 内核浏览器（Chrome、Edge 等）免依赖即装即用。
 
 ---

@@ -89,5 +89,21 @@
         }
         
         lsSend({ type: LS_DONE, host: self, applied, skipped, failed });
+
+        if (applied > 0) {
+            try {
+                if (typeof window.location.reload === 'function') {
+                    const prev = String(window.name || '');
+                    const m = prev.match(/^__sps_ls_r:(\d+)$/);
+                    const now = Date.now();
+                    if (!m || now - Number(m[1]) > 3000) {
+                        window.name = '__sps_ls_r:' + now;
+                        window.location.reload();
+                    }
+                }
+            } catch (e) {  }
+        } else {
+            try { if (/^__sps_ls_r:/.test(String(window.name || ''))) window.name = ''; } catch (e) {  }
+        }
     });
 })();

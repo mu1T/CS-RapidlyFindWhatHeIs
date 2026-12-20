@@ -101,7 +101,7 @@ async function f5eMatchPayload(matchId) {
     if (_f5eHsInflight.has(mid)) return _f5eHsInflight.get(mid);
     const p = (async () => {
         const url = __S_background_5e_js(8) + encodeURIComponent(mid);
-        const raw = await f5eGateFetch(url, 'GET');
+        const raw = await f5eGateFetch(url, 'GET', true);
         return raw && raw.status === true && raw.data ? raw.data : (raw && raw.data ? raw.data : null);
     })().finally(() => _f5eHsInflight.delete(mid));
     _f5eHsInflight.set(mid, p);
@@ -748,7 +748,7 @@ function normalizeF5eSeason(raw, season) {
     };
 }
 
-async function fetchF5eSeasonData(steamId, season, uuid, token, beginUnix, endUnix, page) {
+async function fetchF5eSeasonData(steamId, season, uuid, token, beginUnix, endUnix, page, opts) {
     if (!season) return { error: 'NO_SEASON' };
     if (!uuid && !steamId) return { error: 'NO_STEAMID' };
     const uid = String(uuid || '');
@@ -765,13 +765,27 @@ async function fetchF5eSeasonData(steamId, season, uuid, token, beginUnix, endUn
     }
     const seasonP = f5eRequest(F5E_PLAYER_SEASON_API + '?uuid=' + encodeURIComponent(uid) +
         '&season=' + encodeURIComponent(String(season)) + '&match_type=9', { headers: f5eHeaders(token || undefined) });
-    const b = f5eNum(beginUnix), e = f5eNum(endUnix);
-    const matchesP = b > 0
-        ? fetchF5eMatchPage(uid, token, beginUnix, endUnix, 1)
-        : null;
-    const [raw, recent] = await Promise.all([seasonP, matchesP]);
+    const b = f5eNum(beginUnix);
+    const skipEmpty = !!(opts && opts.skipMatchesWhenEmpty);
+     let raw;
+     let recent = null;
+    if (skipEmpty) {
+        raw = await seasonP;
+    } else {
+        const matchesP = b > 0 ? fetchF5eMatchPage(uid, token, beginUnix, endUnix, 1) : null;
+        [raw, recent] = await Promise.all([seasonP, matchesP]);
+    }
     const data = normalizeF5eSeason(raw, season);
     if (!data) return { error: 'NETWORK_ERROR' };
+    if (skipEmpty) {
+        if (data.matches > 0 && b > 0) {
+            recent = await fetchF5eMatchPage(uid, token, beginUnix, endUnix, 1);
+        } else {
+            data.recentMatches = [];
+            data.recentMatchesRaw = 0;
+            return data;
+        }
+    }
     if (recent) {
         data.recentMatches = recent;   
         data.recentMatchesRaw = ( (recent)).rawCount;   
@@ -838,6 +852,9 @@ const F5E_SEASON_CUR_TTL = 30 * 60000;
 
 async function fetchF5eStats(steamId, domain, token, phase2Callback, opts) {
     if (!steamId && !domain) return { error: 'NO_STEAMID' };
+
+    fetchF5eBanRoster().catch(() => {});
+    fetchF5eSeasonList(token).catch(() => {});
     const H = f5eHeaders(token);
 
     const resolved = domain
@@ -851,9 +868,9 @@ async function fetchF5eStats(steamId, domain, token, phase2Callback, opts) {
         })()
         : await f5eResolveUuid(String(steamId), token);
     if (resolved.error || !resolved.uuid) return { error: resolved.error || 'RESOLVE_FAILED' };
-
-    fetchF5eBanRoster().catch(() => {});
-    fetchF5eSeasonList(token).catch(() => {});
+    
+    const enhPromise = f5ePreloadEnhanceBan(resolved.uuid);
+    enhPromise.catch(() => {});
     const enc = encodeURIComponent(resolved.uuid);
     
     let curSeasonGuess = '';
@@ -891,7 +908,7 @@ async function fetchF5eStats(steamId, domain, token, phase2Callback, opts) {
         accountStatus: rdUser ? rdUser.account_status : undefined
     });
 
-    ban = await f5eEnhanceBan(ban, resolved.uuid);
+    ban = await f5eEnhanceBan(ban, resolved.uuid, enhPromise);
 
     const overview = {
         success: true,
@@ -948,7 +965,7 @@ async function fetchF5eStats(steamId, domain, token, phase2Callback, opts) {
                             continue;   
                         }
                     } catch (e0) {  }
-                    const det = await fetchF5eSeasonData('', row.season, resolved.uuid, token, row.beginUnix, row.endUnix);
+                    const det = await fetchF5eSeasonData('', row.season, resolved.uuid, token, row.beginUnix, row.endUnix, 1, { skipMatchesWhenEmpty: !row.current });
                     if (det && det.success) {
                         results[row.season] = det;
                         if (opts && typeof opts.seasonCacheWrite === 'function') {
@@ -1320,20 +1337,29 @@ async function f5eSignedHeaders(method, url, bodyStr, jwt) {
     return headers;
 }
 
-async function f5eGateFetch(url, method) {
+async function f5eGateFetch(url, method, allowAnon) {
     const jwt = await f5eGetJwt();
-    if (!jwt) return null;
+    if (!jwt && !allowAnon) return null;
     const m = String(method || 'GET').toUpperCase();
     const bodyStr = m === 'POST' ? '{}' : undefined;
-    const headers = await f5eSignedHeaders(m, url, bodyStr, jwt);
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 10000);
-    try {
-        const r = await fetch(url, { method: m, headers, cache: 'no-store', body: bodyStr, signal: controller.signal });
-        if (!r.ok) return null;
-        return await r.json();
-    } catch (e) { return null; }
-    finally { clearTimeout(timer); }
+    const doReq = async ( token) => {
+        const headers = await f5eSignedHeaders(m, url, bodyStr, token);
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 10000);
+        try {
+            const r = await fetch(url, { method: m, headers, cache: 'no-store', body: bodyStr, signal: controller.signal });
+            if (!r.ok) return { ok: false, status: r.status, data: null };
+            return { ok: true, status: r.status, data: await r.json() };
+        } catch (e) { return { ok: false, status: 0, data: null }; }
+        finally { clearTimeout(timer); }
+    };
+    const res = await doReq(jwt || '');
+    if (res.ok) return res.data;
+    if (allowAnon && jwt && (res.status === 401 || res.status === 403)) {
+        const anon = await doReq('');
+        return anon.ok ? anon.data : null;
+    }
+    return null;
 }
 
 const F5E_EV_SHAPE = 3;
@@ -1443,8 +1469,10 @@ async function f5eUuidInfo(uuid) {
     } catch (e) { return null; }
 }
 
-async function f5eEnhanceBan(ban, uuid) {
-    if (!ban || !ban.success || !uuid) return ban;
+const F5E_ENH_TIMEOUT_MS = 3500;   
+
+async function f5ePreloadEnhanceBan(uuid, timeoutMs) {
+    if (!uuid) return { enabled: false, jwt: '', events: null, uuidInfo: null };
     let enh = true;
     try {
         if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.sync && chrome.storage.sync.get) {
@@ -1452,14 +1480,33 @@ async function f5eEnhanceBan(ban, uuid) {
             enh = ss.sps_f5e_enh !== false;
         }
     } catch (e) {  }
-    if (!enh) return ban;
-    const jwt = await f5eGetJwt();
-    if (!jwt) return ban;   
+    if (!enh) return { enabled: false, jwt: '', events: null, uuidInfo: null };
+    const jwt = await f5eGetJwt().catch(() => '');
+    if (!jwt) return { enabled: true, jwt: '', events: null, uuidInfo: null };   
+    const ms = (typeof timeoutMs === 'number' && timeoutMs > 0) ? timeoutMs : F5E_ENH_TIMEOUT_MS;
+    const bounded = ( p) => new Promise((resolve) => {
+        let settled = false;
+        const t = setTimeout(() => { if (!settled) { settled = true; resolve(null); } }, ms);
+        Promise.resolve(p).then(
+            (v) => { if (!settled) { settled = true; clearTimeout(t); resolve(v); } },
+            () => { if (!settled) { settled = true; clearTimeout(t); resolve(null); } }
+        );
+    });
+    const [events, uuidInfo] = await Promise.all([
+        bounded(f5eFetchBanEvents()),
+        bounded(f5eUuidInfo(uuid))
+    ]);
+    return { enabled: true, jwt, events, uuidInfo };
+}
+
+async function f5eEnhanceBan(ban, uuid, preloaded) {
+    if (!ban || !ban.success || !uuid) return ban;
+    const prep = preloaded ? await preloaded : await f5ePreloadEnhanceBan(uuid);
+    if (!prep || !prep.enabled || !prep.jwt) return ban;   
     const nowSec = Date.now() / 1000;
-    const results = await Promise.all([f5eFetchBanEvents(), f5eUuidInfo(uuid)]);
     const out = Object.assign({}, ban);
     let changed = false;
-    const events = results[0];
+    const events = prep.events;
     const ev = events && events.byUuid ? events.byUuid[String(uuid)] : null;
     if (ev) {
         out.ev = ev;
@@ -1471,7 +1518,7 @@ async function f5eEnhanceBan(ban, uuid) {
         if (k && out.evActive && (!out.kind || out.kind === 'roster')) out.kind = k;
         changed = true;
     }
-    const ui = results[1];
+    const ui = prep.uuidInfo;
     if (ui) {
         out.uuidInfo = { acct: ui.acct, loginBannedUntil: ui.loginBannedUntil, creditScore: ui.creditScore };
         if (ui.loginBannedUntil > nowSec && (!out.kind || out.kind === 'roster')) {
@@ -1512,12 +1559,17 @@ async function fetchF5eBanShared(steamId, cacheTTL) {
     const inflight = _f5eBanInflight.get(steamId);
     if (inflight) return inflight;
     const _enhUuid = { v: '' };
+    
+    let _enhPromise = null;
+    fetchF5eBanRoster().catch(() => {});   
     const p = (async () => {
         const token = await f5eReadToken();
         
         const resolved = await f5eResolveUuid(String(steamId), token || undefined);
         if (resolved.error || !resolved.uuid) return { error: resolved.error || 'RESOLVE_FAILED' };
         _enhUuid.v = resolved.uuid;
+        _enhPromise = f5ePreloadEnhanceBan(resolved.uuid);   
+        _enhPromise.catch(() => {});
         
         const results = await Promise.all([
             fetchF5eBanRoster(),
@@ -1539,7 +1591,7 @@ async function fetchF5eBanShared(steamId, cacheTTL) {
         });
         return ban || { error: 'NETWORK_ERROR' };
     })().then(async ( data) => {
-        if (data && data.success) data = await f5eEnhanceBan(data, _enhUuid.v);   
+        if (data && data.success) data = await f5eEnhanceBan(data, _enhUuid.v, _enhPromise || undefined);   
         if (data && data.success && typeof cacheSetVersioned === 'function') {
             cacheSetVersioned(cacheKey, data, F5E_BAN_SHAPE, op !== undefined ? { epoch: op } : undefined);
         } else if (data && data.success && typeof cacheSet === 'function') {

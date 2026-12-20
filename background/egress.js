@@ -25,7 +25,7 @@ const EGRESS_SEC_FETCH = {
 const EGRESS_EXCLUDED_DOMAINS = ['challenges.cloudflare.com'];
 
 const EGRESS_NO_PERMISSION_HOSTS = ['buff.163.com', 'youpin898.com', 'igxe.cn', 'c5game.com',
-    'gcore.jsdelivr.net', 'api.ipify.org'];
+    'api.ipify.org'];
 
 function egressExtensionId() {
     try { return String((chrome.runtime && chrome.runtime.id) || ''); } catch (e) { return ''; }

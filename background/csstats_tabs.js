@@ -369,6 +369,17 @@ async function csstatsTabCloseAfterSync(tabId) {
     const role = await csstatsTabRoleFor(id);
     if (!role) return false;
     await csstatsTabForget(id);
+    if (role.role === 'verify') {
+        csstatsBackfillNote('synced', role.steamId, 'verify ' + id);
+        csstatsBackfillNote('closed', role.steamId, 'after-verify-popup');
+        setTimeout(() => {
+            csstatsCarrierCloseByRole(role, id);
+            if (role.originWindowId && chrome.windows && typeof chrome.windows.update === 'function') {
+                try { chrome.windows.update(role.originWindowId, { focused: true }, () => { void chrome.runtime.lastError; }); } catch (e) {  }
+            }
+        }, 600);
+        return true;
+    }
     if (role.role !== 'silent') return false;   
     csstatsBackfillNote('synced', role.steamId, 'tab ' + id);
     if (role.activatedBy === 'user') return false;
@@ -378,8 +389,143 @@ async function csstatsTabCloseAfterSync(tabId) {
     return true;
 }
 
+async function csstatsOpenVerifyWindow(steamId, opts) {
+    const sid = String(steamId || '');
+    const o = opts || {};
+    if (!/^\d{17}$/.test(sid)) return { ok: false, reason: 'bad_steamid' };
+    if (o.isOverlay === true) return { ok: false, reason: 'overlay_blocked' };
+    const winApi =  (chrome.windows);
+    if (!winApi || typeof winApi.create !== 'function') return { ok: false, reason: 'no_windows_api' };
+
+    const map = await csstatsRoleMap();
+    const now = Date.now();
+    for (const tid of Object.keys(map)) {
+        const entry = map[tid];
+        if (entry && entry.role === 'verify' && entry.steamId === sid
+            && now - Number(entry.touchedAt || entry.openedAt || 0) < CSSTATS_ROLE_TTL_MS
+            && entry.carrier && entry.carrier.windowId) {
+            const focused = await new Promise((resolve) => {
+                try {
+                    winApi.update(entry.carrier.windowId, { focused: true }, ( w) => {
+                        resolve(!chrome.runtime.lastError && !!w);
+                    });
+                } catch (e) { resolve(false); }
+            });
+            if (focused) return { ok: true, reused: true, windowId: entry.carrier.windowId, tabId: Number(tid) };
+            await csstatsTabForget(tid);
+        }
+    }
+
+    const W = 540, H = 680;
+    
+    const url = 'https://csstats.gg/player/' + sid;
+
+    let ref = o.originBounds || null;
+    if (o.senderWindowId && typeof winApi.get === 'function') {
+        const hostWin = await new Promise((resolve) => {
+            try {
+                winApi.get(o.senderWindowId, ( w) => {
+                    void chrome.runtime.lastError;
+                    resolve(w && typeof w.width === 'number' ? w : null);
+                });
+            } catch (e) { resolve(null); }
+        });
+        if (hostWin) ref = { left: Number(hostWin.left) || 0, top: Number(hostWin.top) || 0, width: Number(hostWin.width) || 1280, height: Number(hostWin.height) || 800 };
+    }
+
+    const createPopup = ( createOpts) => new Promise((resolve) => {
+        try {
+            winApi.create(createOpts, ( w) => {
+                if (chrome.runtime.lastError || !w) { resolve(null); return; }
+                resolve(w);
+            });
+        } catch (e) { resolve(null); }
+    });
+
+    const positioned = { url, type: 'popup', width: W, height: H, focused: true };
+    if (ref && ref.width > 0 && ref.height > 0) {
+        positioned.left = Math.round(ref.left + (ref.width - W) / 2);
+        positioned.top = Math.round(ref.top + (ref.height - H) / 2);
+    }
+    let win = await createPopup(positioned);
+    if (!win && (positioned.left !== undefined || positioned.top !== undefined)) {
+        win = await createPopup({ url, type: 'popup', width: W, height: H, focused: true });
+    }
+    if (!win) return { ok: false, reason: 'window_create_failed' };
+
+    const tabId = (win.tabs && win.tabs[0] && win.tabs[0].id) ? Number(win.tabs[0].id) : 0;
+    const windowId = Number(win.id) || 0;
+    if (tabId) {
+        await csstatsTabRegister(tabId, {
+            steamId: sid,
+            role: 'verify',
+            carrier: { kind: 'window', windowId, tabId },
+            originWindowId: Number(o.senderWindowId) || 0
+        });
+    }
+    csstatsBackfillNote('opened', sid, 'verify-popup ' + (o.reason || 'heal'));
+    return { ok: true, windowId, tabId };
+}
+
 const CSSTATS_BACKFILL_LOG_KEY = 'sps_csstats_backfill_log.';
 const CSSTATS_BACKFILL_LOG_MAX = 20;
+const CSSTATS_TIMING_LOG_KEY = 'sps_csstats_timing_log.';
+const CSSTATS_TIMING_LOG_MAX = 20;
+
+function csstatsTimingNote(rec) {
+    try {
+        const area = csstatsRoleArea();
+        if (!area || typeof area.set !== 'function') return;
+        const r = rec || {};
+        const key = CSSTATS_TIMING_LOG_KEY + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+        const entry = {
+            ts: new Date().toISOString(),
+            sid: String(r.sid || '').replace(/[0-9]{17}/g, '<steamid>'),
+            profileMs: Math.max(0, Math.round(Number(r.profileMs) || 0)),
+            statsMs: Math.max(0, Math.round(Number(r.statsMs) || 0)),
+            hedgeFired: !!r.hedgeFired,
+            hedgeUsed: !!r.hedgeUsed,
+            totalMs: Math.max(0, Math.round(Number(r.totalMs) || 0)),
+            outcome: String(r.outcome || '')
+        };
+        const patch = {};
+        patch[key] = entry;
+        area.set(patch, () => { void chrome.runtime.lastError; });
+    } catch (e) {  }
+}
+
+function csstatsTimingLog() {
+    return new Promise((resolve) => {
+        try {
+            const area = csstatsRoleArea();
+            if (!area || typeof area.get !== 'function') { resolve([]); return; }
+            area.get(null, ( all) => {
+                void chrome.runtime.lastError;
+                const keys = Object.keys(all || {})
+                    .filter((k) => k.indexOf(CSSTATS_TIMING_LOG_KEY) === 0)
+                    .sort();
+                const mask = ( v) => String(v || '').replace(/[0-9]{17}/g, '<steamid>');
+                const list = keys.map((k) => all[k]).filter(Boolean);
+                if (keys.length > CSSTATS_TIMING_LOG_MAX && typeof area.remove === 'function') {
+                    try { area.remove(keys.slice(0, keys.length - CSSTATS_TIMING_LOG_MAX), () => { void chrome.runtime.lastError; }); } catch (e) {  }
+                }
+                resolve(list.slice(-CSSTATS_TIMING_LOG_MAX).map((e) => Object.assign({}, e, { sid: mask(e.sid) })));
+            });
+        } catch (e) { resolve([]); }
+    });
+}
+
+function csstatsTimingClear() {
+    try {
+        const area = csstatsRoleArea();
+        if (!area || typeof area.get !== 'function' || typeof area.remove !== 'function') return;
+        area.get(null, ( all) => {
+            void chrome.runtime.lastError;
+            const keys = Object.keys(all || {}).filter((k) => k.indexOf(CSSTATS_TIMING_LOG_KEY) === 0);
+            if (keys.length) area.remove(keys, () => { void chrome.runtime.lastError; });
+        });
+    } catch (e) {  }
+}
 
 function csstatsBackfillNote(action, steamId, reason) {
     try {

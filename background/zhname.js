@@ -32,7 +32,7 @@ async function fetchZhSkinsApi() {
     ];
     for (const url of hosts) {
         try {
-            const resp = await fetch(url);
+            const resp = await fetchWithTimeout(url, undefined, 12e3);
             if (!resp.ok) continue;
             return await resp.json();
         } catch (e) {  }
@@ -71,7 +71,7 @@ async function getZhNameDict() {
         const wrap = await (typeof cacheGet === 'function' ? cacheGet(cacheKey, { memoize: false }) : new Promise(r => chrome.storage.local.get(cacheKey, ( d) => r(d[cacheKey]))));
         if (wrap && wrap.map && Date.now() - wrap.ts < ZHNAME_TTL) return wrap.map;
         
-        const [enSkins, zhSkins] = [await fetchSkinsApi(), await fetchZhSkinsApi()];
+        const [enSkins, zhSkins] = await Promise.all([fetchSkinsApi(), fetchZhSkinsApi()]);
         if (!enSkins || !zhSkins) return null;   
         const zhById = {};
         for (const s of zhSkins) { if (s && s.id && s.name) zhById[s.id] = s.name; }

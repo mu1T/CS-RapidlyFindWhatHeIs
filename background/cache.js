@@ -115,7 +115,12 @@ function cacheNotifyPatches(domain, target, names) {
         _patchBuffer.timer = 0;
         const merged = _patchBuffer.names;
         _patchBuffer.names = null;
-        try { chrome.runtime.sendMessage({ type: 'SPS_CACHE_PATCH', domain: domain, target: target, names: merged }).catch(() => {}); } catch (e) {  }
+        const msg = { type: 'SPS_CACHE_PATCH', domain: domain, target: target, names: merged };
+        
+        try {
+            if (typeof embedBroadcastToTabs === 'function') { embedBroadcastToTabs(msg); return; }
+        } catch (e) {  }
+        try { chrome.runtime.sendMessage(msg).catch(() => {}); } catch (e) {  }
     }, 1200);
 }
 
@@ -420,5 +425,9 @@ spsEpochReady();
 
 function cacheNotifyInventory(k) {
     if (typeof chrome === 'undefined' || !chrome.runtime || !chrome.runtime.id) return;
-    try { chrome.runtime.sendMessage({ type: 'SPS_CACHE_PATCH', domain: 'INVENTORY', target: String(k), names: [] }).catch(() => {}); } catch (e) {  }
+    const msg = { type: 'SPS_CACHE_PATCH', domain: 'INVENTORY', target: String(k), names: [] };
+    try {
+        if (typeof embedBroadcastToTabs === 'function') { embedBroadcastToTabs(msg); return; }
+    } catch (e) {  }
+    try { chrome.runtime.sendMessage(msg).catch(() => {}); } catch (e) {  }
 }

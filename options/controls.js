@@ -29,8 +29,6 @@ function updateRangeLabel(id, value) {
         label.textContent = v >= 10000 ? (v / 10000) + '万' : String(v);
     } else if (id === 'mkt_query_limit') {
         label.textContent = Math.round(value) + '个';
-    } else if (id === 'pw_base_seasons') {
-        label.textContent = 'S' + Math.round(value);
     } else if (id === 'csstats_ttl') {
         const v = Math.round(value);
         label.textContent = v >= 60 ? (v / 60).toFixed(1).replace(/\.0$/, '') + '小时' : v + '分';
@@ -40,7 +38,7 @@ function updateRangeLabel(id, value) {
         label.textContent = Math.round(value * 100) + '%';
     }
 }
-['scale', 'bg_opacity', 'modal_opacity', 'csqaq_bind_interval', 'cache_ttl', 'panel_cache_ttl', 'faceit_cache_ttl', 'csstats_ttl', 'zh_cache_ttl', 'top12_threshold', 'mkt_query_limit', 'pw_base_seasons'].forEach(id => {
+['scale', 'bg_opacity', 'modal_opacity', 'csqaq_bind_interval', 'cache_ttl', 'panel_cache_ttl', 'faceit_cache_ttl', 'csstats_ttl', 'zh_cache_ttl', 'top12_threshold', 'mkt_query_limit'].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.addEventListener('input', (e) => updateRangeLabel(id, ( (e.target)).value));
 });

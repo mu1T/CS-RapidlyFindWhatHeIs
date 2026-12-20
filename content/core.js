@@ -1,4 +1,4 @@
-    const SPS_CONTENT_BUILD = '20261102-md-v1.12.6';   
+    const SPS_CONTENT_BUILD = '20261220-md-v1.12.7';   
 
     try {  (globalThis).__SPS_CONTENT_BUILD = SPS_CONTENT_BUILD; } catch (e) {  }
     
@@ -43,25 +43,58 @@
     function spsArmCsstatsHeal(steamId) {
         const sid = String(steamId || '');
         const url = csstatsProfileUrl(sid);
-        let navigated = false;
-        const go = () => {
-            if (navigated) return;
-            navigated = true;
+        let handled = false;
+        const navInTab = () => {
+            if (handled) return;
+            handled = true;
             try { window.location.href = url; }
             catch (e) { safeSendMessage({ type: 'EMBED_OPEN_TAB', url }); }
         };
-        const watchdog = setTimeout(go, 400);
-        try {
-            if (!chrome.runtime || !chrome.runtime.id) { clearTimeout(watchdog); go(); return; }
-            chrome.runtime.sendMessage(
-                { type: 'CSSTATS_ARM_HEAL', steamId: sid, returnUrl: String(window.location.href || '') },
-                () => {
+        const armLegacyHeal = () => {
+            if (handled) return;
+            const wd = setTimeout(navInTab, 400);
+            try {
+                chrome.runtime.sendMessage(
+                    { type: 'CSSTATS_ARM_HEAL', steamId: sid, returnUrl: String(window.location.href || '') },
+                    () => {
+                        void chrome.runtime.lastError;
+                        clearTimeout(wd);
+                        navInTab();
+                    }
+                );
+            } catch (e) { clearTimeout(wd); navInTab(); }
+        };
+        if (!chrome.runtime || !chrome.runtime.id) { navInTab(); return; }
+        const ua = (typeof navigator !== 'undefined' && navigator.userAgent) ? navigator.userAgent : '';
+        const isOverlay = /gameoverlay/i.test(ua);
+        const isCef = /valve steam client|steamwebhelper/i.test(ua);
+
+        if (!isOverlay) {
+            const verifyWd = setTimeout(armLegacyHeal, 1500);
+            try {
+                chrome.runtime.sendMessage({
+                    type: 'CSSTATS_VERIFY_OPEN',
+                    steamId: sid,
+                    url,
+                    reason: 'heal',
+                    cef: isCef,
+                    overlay: isOverlay,
+                    originBounds: {
+                        left: Number(window.screenX) || 0,
+                        top: Number(window.screenY) || 0,
+                        width: Number(window.outerWidth) || 1280,
+                        height: Number(window.outerHeight) || 800
+                    }
+                }, ( resp) => {
                     void chrome.runtime.lastError;
-                    clearTimeout(watchdog);
-                    go();
-                }
-            );
-        } catch (e) { clearTimeout(watchdog); go(); }
+                    clearTimeout(verifyWd);
+                    if (resp && resp.success) { handled = true; return; }
+                    armLegacyHeal();
+                });
+                return;
+            } catch (e) { clearTimeout(verifyWd); }
+        }
+        armLegacyHeal();
     }
 
     const _spsInvPanels = new Map();
@@ -74,6 +107,10 @@
     
     function spsRegisterCSStatsCard(steamID, rerender) {
         _spsCSStatsCards.set(String(steamID), { rerender: rerender, backfilling: false });
+    }
+    
+    function spsRegisterLeetifyCard(steamID, rerender) {
+        _spsCSStatsCards.set('lee:' + String(steamID), { rerender: rerender });
     }
 
     function spsCsstatsWithFlags(steamID, data) {
@@ -96,12 +133,22 @@
             } catch (e) {  }
             return;
         }
+        if (msg.type === 'LEETIFY_PARTIAL') {
+            const sid = String(msg.steamId || '');
+            const card = sid ? _spsCSStatsCards.get('lee:' + sid) : null;
+            if (!card) return;
+            try {
+                if (typeof card.rerender === 'function') card.rerender();
+            } catch (e) {  }
+            return;
+        }
         if (msg.type === 'CF_PASSED') {
             const u = String(msg.url || '').toLowerCase();
             const sidFromMsg = msg.steamId ? String(msg.steamId) : '';
             if (u.includes('csstats.gg') || sidFromMsg) {
                 for (const [sid, card] of _spsCSStatsCards.entries()) {
                     try {
+                        if (sid.startsWith('lee:')) continue;
                         if (sidFromMsg && sid !== sidFromMsg) continue;
                         if (typeof card.rerender === 'function') {
                             card.rerender();
@@ -137,8 +184,9 @@
     if (SPS_ACTIVE && typeof document !== 'undefined' && document.addEventListener) {
         document.addEventListener('visibilitychange', () => {
             if (document.visibilityState === 'visible') {
-                for (const [, card] of _spsCSStatsCards.entries()) {
+                for (const [sid, card] of _spsCSStatsCards.entries()) {
                     try {
+                        if (sid.startsWith('lee:')) continue;
                         if (typeof card.rerender === 'function') {
                             card.rerender();
                         }

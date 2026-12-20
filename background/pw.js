@@ -1,11 +1,11 @@
 var __S_background_pw_js=(function(){var T="C7HIy6K98Iica3wPQCspFVp3MQMLHuShk5nY++Tb3sk+dUAEBSxvVxNP76mVhNquvYOQYT5/H1B4eW1bE7Pu+Z/U++i5jpI9cy1OWXwhqsEtRVdXTDw2CADloPnI2rWrtZzYZmZvWVkwOSkDGOqsKGdoXUYwanJFB/Pw6c7aqb24hZcoZE1dTDd6AgEWp/bRyNPmsoadkiUpbmdUXUl9e04eDOnix83QprGKntN9elRHTmU7Ch9Q7+rB3O+pv4qbLiQ5RxYQHnglRxj34rPw2eio78HAWT59BkYUPQYAGvzg0MrAhoWwsZ5pcldCdS4hLBYDyeHW2rKoqc7J",P=[12,152,111,194,77,0],C=[],B,M="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";function L(){if(B)return B;var o=[],b=0,s=0,i=0,v=0;for(i=0;i<T.length;i++){v=M.indexOf(T.charAt(i));if(v<0)continue;b=(b<<6)|v;s+=6;if(s>=8){s-=8;o.push((b>>s)&255)}}B=o;return o}function U(a,f,n){var o="",i=f,e=f+n;while(i<e){var c=a[i++];if(c<128)o+=String.fromCharCode(c);else if(c>191&&c<224)o+=String.fromCharCode(((c&31)<<6)|(a[i++]&63));else if(c>223&&c<240)o+=String.fromCharCode(((c&15)<<12)|((a[i++]&63)<<6)|(a[i++]&63));else{var q=((c&7)<<18)|((a[i++]&63)<<12)|((a[i++]&63)<<6)|(a[i++]&63);q-=65536;o+=String.fromCharCode(55296+(q>>10),56320+(q&1023))}}return o}function D(p){if(C[p]!==undefined)return C[p];var b=L(),i=p+1,k=0,n=b[p],r=[];for(k=0;k<n;k++){r.push(b[i]^((0x9e+0x1f*p+0x0d*k)&255));i++}return C[p]=U(r,0,r.length)}return function(k){return D(P[k])}})();
 var __VG=(typeof self!=="undefined"&&self)?self:((typeof globalThis!=="undefined")?globalThis:this);
 const PW_BASE_SEASONS = 25;      
-const PW_PROBE_MAX = 40;         
+const PW_PROBE_MAX = 200;        
 const PW_PROBE_EMPTY_STOP = 2;   
 const PW_SCAN_CAP = 60;          
 const PW_PROBE_COOLDOWN = 24 * 3600 * 1000;   
-const PW_SEASON_CONCURRENCY = 5;
+const PW_SEASON_CONCURRENCY = 8;
 
 const PW_SEASON_SHAPE = 3;
 const PW_MD_SHAPE = 2;
@@ -59,13 +59,13 @@ function normalizePWStats(raw, seasonHint) {
     let currentScore = historyScores.length ? historyScores[0] : pwNum(d.pvpScore);
     if (!currentScore) currentScore = pwNum(d.score || d.currentScore || d.pvpRating);
     const cnt = pwNum(d.cnt || d.matchCount || d.totalMatches);
-    const hasAny = d.name || currentScore || cnt ||
+    const hasAny = d.name || d.pvpNickName || d.nickName || currentScore || cnt ||
         Array.isArray(d.hotMaps) || Array.isArray(d.hotWeapons2) || d.pwRating !== undefined;
     if (!hasAny) return null;
     return {
         success: true,
-        name: d.name || d.nickname || d.playerName || '未知玩家',
-        avatar: d.avatar || '',
+        name: d.name || d.pvpNickName || d.nickName || d.nickname || d.playerName || d.steamNickName || d.appNickName || '未知玩家',
+        avatar: d.avatar || d.pvpAvatar || d.avatarUrl || d.headImg || d.steamAvatar || '',
         summary: d.summary || d.tag || '',
         seasonId: String(d.seasonId || d.season || d.csgoSeasonId || d.season_id || seasonHint || ''),
         cnt,
@@ -128,7 +128,8 @@ function extractSeasonInfo(raw, seasonHint) {
         score, peak, cnt,
         stars: pwTrustStars(seasonKey, d.stars, peak), peakStars,
         winRate: pwPct(d.winRate),
-        name: d.name || '',
+        name: d.name || d.pvpNickName || d.nickName || d.nickname || '',
+        avatar: d.avatar || d.pvpAvatar || d.avatarUrl || '',
         latestDate: (Array.isArray(d.historyDates) && d.historyDates[0]) || ''
     };
 }
@@ -145,6 +146,19 @@ async function fetchPWSeason(steamId, seasonId, headers) {
         });
         if (!res.ok) return { error: `HTTP ${res.status}`, seasonId };
         const json = await res.json().catch(() => null);
+        if (!json || typeof json !== 'object') return { error: 'INVALID_RESPONSE', seasonId };
+        if (typeof json.statusCode === 'number' && json.statusCode !== 0) {
+            const hasTok = !!(headers && (headers.token || headers.accessToken));
+            const code = json.statusCode;
+            const msg = String(json.errorMessage || '').slice(0, 80);
+            if (code === 4001 || code === 1003 || code === 901) {
+                return { error: 'PW_TOKEN_EXPIRED', statusCode: code, errorMessage: msg, seasonId };
+            }
+            if (code === 90003 && !hasTok) {
+                return { error: 'PW_AUTH_REQUIRED', statusCode: code, errorMessage: msg, seasonId };
+            }
+            return { error: `PW_API_${code}`, statusCode: code, errorMessage: msg, seasonId };
+        }
         return { seasonId, json };
     } catch (e) {
         return { error: 'NETWORK_ERROR', seasonId };
@@ -168,17 +182,36 @@ async function searchPWUser(keyword) {
 }
 
 function pwGlobalSeasonKeys() {
-    return { season: 'sps_pw_global_latest_season', probe: 'sps_pw_last_probe_time' };
+    return {
+        season: 'sps_pw_global_latest_season',
+        slotMax: 'sps_pw_global_slot_max',
+        probe: 'sps_pw_last_probe_time',
+        ver: 'sps_pw_season_probe_v',
+        verNum: 3
+    };
 }
 
-async function pwEnsureGlobalSeason(baseSeasons) {
+async function pwEnsureGlobalSeason(baseSeasons = PW_BASE_SEASONS) {
     const keys = pwGlobalSeasonKeys();
-    const store = await new Promise(r => chrome.storage.local.get([keys.season], ( d) => r(d || {})));
+    const store = await new Promise(r => chrome.storage.local.get([keys.season, keys.slotMax, keys.ver], ( d) => r(d || {})));
     const cur = parseInt(store[keys.season], 10);
-    if (!Number.isFinite(cur) || cur < 1 || cur > 200) {
-        await new Promise(r => chrome.storage.local.set({ [keys.season]: baseSeasons }, () => r()));
-        addLog(`[PW] Global season self-heal: ${isNaN(cur) ? 'missing' : cur} -> ${baseSeasons}`);
-        return baseSeasons;
+    const probeVer = parseInt(store[keys.ver], 10) || 0;
+    const fallback = (Number.isFinite(baseSeasons) && baseSeasons >= 1 && baseSeasons <= PW_PROBE_MAX) ? baseSeasons : PW_BASE_SEASONS;
+    if (probeVer < keys.verNum) {
+        const healed = (Number.isFinite(cur) && cur >= 1 && cur <= PW_BASE_SEASONS) ? cur : fallback;
+        await new Promise(r => chrome.storage.local.set({
+            [keys.season]: healed,
+            [keys.slotMax]: 0,
+            [keys.probe]: 0,
+            [keys.ver]: keys.verNum
+        }, () => r()));
+        addLog(`[PW] Global season self-heal (probe v${keys.verNum}): ${isNaN(cur) ? 'missing' : cur} -> ${healed}`);
+        return healed;
+    }
+    if (!Number.isFinite(cur) || cur < 1 || cur > PW_PROBE_MAX) {
+        await new Promise(r => chrome.storage.local.set({ [keys.season]: fallback, [keys.slotMax]: 0, [keys.probe]: 0 }, () => r()));
+        addLog(`[PW] Global season self-heal: ${isNaN(cur) ? 'missing' : cur} -> ${fallback}`);
+        return fallback;
     }
     return cur;
 }
@@ -202,31 +235,72 @@ function pwPickPeakSeason(seasonList) {
 }
 
 async function fetchPWStats(steamId, baseSeasons = PW_BASE_SEASONS, phase2Callback = null) {
-    baseSeasons = Math.max(1, parseInt(String(baseSeasons), 10) || PW_BASE_SEASONS);
+    
+    let onPhase2 = phase2Callback;
+    
+    let resolvedBase = PW_BASE_SEASONS;
+    if (typeof baseSeasons === 'function') {
+        onPhase2 = baseSeasons;
+    } else {
+        resolvedBase = Math.max(1, parseInt(String(baseSeasons), 10) || PW_BASE_SEASONS);
+    }
+    baseSeasons = resolvedBase;
+    phase2Callback = onPhase2;
     if (!steamId) return { error: 'NO_STEAMID' };
     const headers = pwRequestHeaders();
     try {
+        
+        let pwTok = '';
+        try {
+            if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local && typeof chrome.storage.local.get === 'function') {
+                const l = await new Promise(r => chrome.storage.local.get({ sps_pw_token: '' }, ( d) => r(d || {})));
+                pwTok = String(l && l.sps_pw_token || '').trim();
+            }
+        } catch (e) { pwTok = ''; }
+        if (pwTok) { headers.token = pwTok; headers.accessToken = pwTok; }
+        
+        const pwBanPromise = fetchPWBanShared(steamId);
+        pwBanPromise.catch(() => {});
         const live = await fetchPWSeason(steamId, '', headers);
+        if (live.error === 'PW_AUTH_REQUIRED' || live.error === 'PW_TOKEN_EXPIRED') {
+            addLog(`[PW] Overview auth error=${live.error} code=${live.statusCode || 0}`);
+            return { error: live.error, statusCode: live.statusCode, errorMessage: live.errorMessage };
+        }
         const liveData = ( (normalizePWStats(live.json))) || {};
         const liveInfo = live.json ? extractSeasonInfo(live.json) : null;
         const liveHasStats = !!(liveInfo && (liveInfo.cnt > 0 || liveInfo.score > 0));
+        let resolvedName = (liveData.name && liveData.name !== '未知玩家') ? String(liveData.name) : '';
+        let resolvedAvatar = String(liveData.avatar || '');
+        
+        if (!resolvedName || !resolvedAvatar) {
+            try {
+                const sr = await searchPWUser(String(steamId));
+                const list = (sr && Array.isArray(sr.users)) ? sr.users : [];
+                const hit = list.find(( u) => u && String(u.steamId || '') === String(steamId)) || list[0] || null;
+                if (hit) {
+                    if (!resolvedName) resolvedName = String(hit.pvpNickName || hit.steamNickName || hit.appNickName || '').trim();
+                    if (!resolvedAvatar) resolvedAvatar = String(hit.pvpAvatar || hit.steamAvatar || '').trim();
+                }
+            } catch (e) {  }
+        }
 
         const keys = pwGlobalSeasonKeys();
-        let latestNum = await pwEnsureGlobalSeason(baseSeasons);
-        const store = await new Promise(r => chrome.storage.local.get(keys.probe, ( d) => r(d || {})));
+        let latestNum = await pwEnsureGlobalSeason(PW_BASE_SEASONS);
+        const store = await new Promise(r => chrome.storage.local.get([keys.slotMax, keys.probe], ( d) => r(d || {})));
+        let slotMax = parseInt(store[keys.slotMax], 10) || 0;
         const lastProbe = Number(store[keys.probe]) || 0;
-        const probeDue = liveHasStats && Date.now() - lastProbe >= PW_PROBE_COOLDOWN && latestNum < 200;
+        const needColdProbe = liveHasStats && slotMax <= 0;
+        const probeDue = liveHasStats && (needColdProbe || (Date.now() - lastProbe >= PW_PROBE_COOLDOWN && latestNum < PW_PROBE_MAX));
         if (probeDue) {
             await new Promise(r => chrome.storage.local.set({ [keys.probe]: Date.now() }, () => r()));   
         }
         const currentId = 's' + latestNum;
 
-        const pwBanPromise = fetchPWBanShared(steamId);
         const overview = {
             success: true,
-            name: liveData.name || '未知玩家',
+            name: resolvedName || liveData.name || '未知玩家',
             summary: liveData.summary || '',
-            avatar: liveData.avatar || '',
+            avatar: resolvedAvatar || liveData.avatar || '',
             seasonList: [{ season: currentId, score: 0, peak: 0, cnt: 0, winRate: 0, latestDate: '', stars: liveData.stars || 0, current: true }],
             maxScore: 0, maxSeason: '',
             currentSeason: currentId,
@@ -236,97 +310,179 @@ async function fetchPWStats(steamId, baseSeasons = PW_BASE_SEASONS, phase2Callba
 
         (async () => {
             try {
+                
                 const slotMap = {};
                 const pwBan = await pwBanPromise;   
-                
-                const baseIds = Array.from({ length: Math.min(Math.max(baseSeasons, latestNum), PW_SCAN_CAP) }, (_, i) => 's' + (i + 1));
-                let nextIdx = 0;
-                const worker = async () => {
-                    while (nextIdx < baseIds.length) {
-                        const sid = baseIds[nextIdx++];
-                        const r2 = await fetchPWSeason(steamId, sid, headers);
-                        if (r2.json) {
-                            const info = extractSeasonInfo(r2.json, sid);   
-                            if (info) slotMap[sid] = info;
-                        }
-                    }
+
+                const fetchSlot = async ( num) => {
+                    const sid = 's' + num;
+                    if (Object.prototype.hasOwnProperty.call(slotMap, sid)) return slotMap[sid];
+                    const r2 = await fetchPWSeason(steamId, sid, headers);
+                    const inner = r2.json ? unwrapPWData(r2.json) : null;
+                    const info = r2.json ? extractSeasonInfo(r2.json, sid) : null;
+                    if (r2.error || !inner || !info) return null;
+                    slotMap[sid] = info;
+                    return info;
                 };
-                await Promise.all(Array.from({ length: Math.min(PW_SEASON_CONCURRENCY, baseIds.length) }, () => worker()));
+                const sameAsLive = ( info) => !!(
+                    info && liveInfo && info.cnt > 0 &&
+                    info.cnt === liveInfo.cnt && info.score === liveInfo.score && info.latestDate === liveInfo.latestDate
+                );
 
+                const isOutOfRange = async ( num) => {
+                    const info = await fetchSlot(num);
+                    if (!info) return null;
+                    if (!sameAsLive(info)) return false;
+                    const nextInfo = await fetchSlot(num + 1);
+                    if (!nextInfo) return null;
+                    return sameAsLive(nextInfo);
+                };
+
+                let probeAborted = false;
+                let degenerateMock = false;
                 if (probeDue) {
-
-                    let probeNum = latestNum + 1;
-                    let emptyRun = 0;
-                    let probeVerified = false;   
-                    let probeAborted = false;
-                    const probeMax = Math.max(PW_PROBE_MAX, latestNum + 5);
-                    while (probeNum <= probeMax) {
-                        const sid = 's' + probeNum;
-                        const r2 = await fetchPWSeason(steamId, sid, headers);
-                        const inner = r2.json ? unwrapPWData(r2.json) : null;
-                        const info = r2.json ? extractSeasonInfo(r2.json, sid) : null;
-                        addLog(`[PW] Probe ${sid}: ok=${!r2.error} cnt=${info ? info.cnt : '-'} score=${info ? info.score : '-'} date=${info ? info.latestDate : '-'}`);
-                        if (r2.error || !inner || !info) {
-                            if (!probeVerified) probeAborted = true;   
-                            break;
+                    let discoveredSlotMax = slotMax > 0 ? slotMax : latestNum;
+                    const bsearch = async ( loInit,  hiInit) => {
+                        let lo = loInit, hi = hiInit;
+                        while (lo + 1 < hi) {
+                            const mid = (lo + hi) >> 1;
+                            const oor = await isOutOfRange(mid);
+                            if (oor === null) { probeAborted = true; return lo; }
+                            if (oor) hi = mid; else lo = mid;
                         }
-                        probeVerified = true;
-                        const sameAs = (a) => a && a.cnt === info.cnt && a.score === info.score && a.latestDate === info.latestDate;
-                        const dupSlot = info.cnt > 0 ? Object.keys(slotMap).find(k => sameAs(slotMap[k])) : undefined;
-                        const dupLive = info.cnt > 0 && sameAs(liveInfo);
-                        if (dupSlot !== undefined || dupLive) {
-                            if (probeNum === latestNum + 1 && dupSlot !== undefined && !dupLive) {
-
-                                slotMap[sid] = info;
-                                probeNum++;
-                                continue;
+                        return lo;
+                    };
+                    if (slotMax > 0) {
+                        
+                        const oorNext = await isOutOfRange(slotMax + 1);
+                        addLog(`[PW] Probe check s${slotMax + 1}: oor=${oorNext}`);
+                        if (oorNext === null) {
+                            probeAborted = true;
+                        } else if (!oorNext) {
+                            let lo = slotMax + 1;
+                            let step = PW_PROBE_EMPTY_STOP;
+                            let hi = Math.min(PW_PROBE_MAX, lo + step);
+                            while (lo < PW_PROBE_MAX) {
+                                const oorHi = await isOutOfRange(hi);
+                                if (oorHi === null) { probeAborted = true; break; }
+                                if (oorHi) {
+                                    discoveredSlotMax = await bsearch(lo, hi);
+                                    break;
+                                }
+                                lo = hi;
+                                if (hi >= PW_PROBE_MAX) { discoveredSlotMax = PW_PROBE_MAX; break; }
+                                step *= 2;
+                                hi = Math.min(PW_PROBE_MAX, lo + step);
                             }
-                            break;   
+                        } else {
+                            discoveredSlotMax = slotMax;
                         }
-                        slotMap[sid] = info;
-                        if (info.cnt <= 0 && info.score <= 0) {
-
-                            if (!liveHasStats) {
-                                emptyRun++;
-                                if (emptyRun >= PW_PROBE_EMPTY_STOP) break;
+                    } else {
+                        
+                        let hi = 16;
+                        const oor16 = await isOutOfRange(hi);
+                        addLog(`[PW] Cold probe s${hi}: oor=${oor16}`);
+                        if (oor16 === null) {
+                            probeAborted = true;
+                        } else if (oor16) {
+                            const oor1 = await isOutOfRange(1);
+                            if (oor1 === null) {
+                                probeAborted = true;
+                            } else if (oor1) {
+                                
+                                degenerateMock = true;
+                                discoveredSlotMax = latestNum;
+                            } else {
+                                discoveredSlotMax = await bsearch(1, hi);
+                            }
+                        } else {
+                            let lo = hi;
+                            while (lo < PW_PROBE_MAX) {
+                                hi = Math.min(PW_PROBE_MAX, lo * 2);
+                                const oorHi = await isOutOfRange(hi);
+                                if (oorHi === null) { probeAborted = true; break; }
+                                if (oorHi) {
+                                    discoveredSlotMax = await bsearch(lo, hi);
+                                    break;
+                                }
+                                lo = hi;
+                                if (hi >= PW_PROBE_MAX) { discoveredSlotMax = PW_PROBE_MAX; break; }
                             }
                         }
-                        probeNum++;
                     }
-
                     if (probeAborted) {
                         await new Promise(r => chrome.storage.local.set({ [keys.probe]: lastProbe }, () => r()));
-                        addLog('[PW] Probe aborted on first request, cooldown stamp restored');
-                    }
-
-                    const newLatest = probeNum - 1;
-                    if (newLatest > latestNum) {
-                        
-                        addLog(`[PW] NEW SEASON detected: s${latestNum} -> s${newLatest}`);
-                        latestNum = newLatest;
-                        await new Promise(r => chrome.storage.local.set({ [keys.season]: latestNum }, () => r()));
-                        chrome.storage.sync.get({ sps_pw_base_seasons: PW_BASE_SEASONS }, ( s) => {
-                            if ((parseInt(s.sps_pw_base_seasons, 10) || 0) < latestNum) {
-                                chrome.storage.sync.set({ sps_pw_base_seasons: latestNum });   
-                            }
-                        });
-                        chrome.runtime.sendMessage({ type: 'PW_SEASON_UPDATE', seasonId: 's' + latestNum }).catch(() => {});
+                        addLog('[PW] Probe aborted on network/parse error, cooldown stamp restored');
                     } else {
-                        addLog(`[PW] Probe end: no new season (latest stays s${latestNum}), next check in 24h`);
+                        slotMax = discoveredSlotMax;
+                        addLog(`[PW] Probe settled: slotMax=s${slotMax}${degenerateMock ? ' (degenerate)' : ''}`);
                     }
                 }
+
+                const settledCap = Math.max(slotMax || latestNum, latestNum);
+                for (const k of Object.keys(slotMap)) {
+                    if (seasonNum(k) > settledCap) delete slotMap[k];
+                }
+
+                const scanTop = Math.min(PW_PROBE_MAX, settledCap);
+                const scanStart = Math.max(1, scanTop - PW_SCAN_CAP + 1);
+                
+                const pendingNums = [];
+                for (let n = scanStart; n <= scanTop; n++) {
+                    if (!Object.prototype.hasOwnProperty.call(slotMap, 's' + n)) pendingNums.push(n);
+                }
+                let nextIdx = 0;
+                const worker = async () => {
+                    while (nextIdx < pendingNums.length) {
+                        const n = pendingNums[nextIdx++];
+                        await fetchSlot(n);
+                    }
+                };
+                await Promise.all(Array.from({ length: Math.min(PW_SEASON_CONCURRENCY, Math.max(1, pendingNums.length)) }, () => worker()));
 
                 const withData = Object.keys(slotMap)
                     .filter(k => slotMap[k].cnt > 0 || slotMap[k].score > 0)
                     .sort((a, b) => seasonNum(b) - seasonNum(a));
+                const maxDataNum = withData.length ? seasonNum(withData[0]) : 0;
 
-                if (!probeDue && latestNum < baseSeasons) {
-                    addLog(`[PW] Global season self-heal (below base): s${latestNum} -> s${baseSeasons}`);
-                    latestNum = baseSeasons;
-                    await new Promise(r => chrome.storage.local.set({ [keys.season]: latestNum }, () => r()));
+                let newLatest = latestNum;
+                const effMax = slotMax > 0 ? slotMax : latestNum;
+                const topInfo = slotMap['s' + effMax];
+                const isDegenAllEqual = degenerateMock || (effMax > 1 && sameAsLive(slotMap['s1']) && sameAsLive(slotMap['s2']));
+                const topActive = !!(topInfo && (topInfo.cnt > 0 || topInfo.score > 0) && !isDegenAllEqual);
+                if (slotMax > 0) {
+                    if (topActive) {
+                        newLatest = slotMax;
+                    } else if (probeDue) {
+                        if (!needColdProbe && latestNum === slotMax && !isDegenAllEqual) {
+                            newLatest = slotMax;
+                        } else {
+                            newLatest = Math.min(slotMax, Math.max(maxDataNum, Math.max(1, slotMax - 1)));
+                        }
+                    } else {
+                        newLatest = Math.min(slotMax, Math.max(latestNum, maxDataNum));
+                    }
+                } else {
+                    newLatest = Math.max(latestNum, maxDataNum);
+                }
+
+                const localPatch =  ({});
+                if (slotMax > 0 && slotMax !== (parseInt(store[keys.slotMax], 10) || 0)) {
+                    localPatch[keys.slotMax] = slotMax;
+                }
+                if (newLatest !== latestNum) {
+                    addLog(`[PW] Season updated: s${latestNum} -> s${newLatest} (slotMax=s${slotMax})`);
+                    latestNum = newLatest;
+                    localPatch[keys.season] = latestNum;
+                    chrome.runtime.sendMessage({ type: 'PW_SEASON_UPDATE', seasonId: 's' + latestNum }).catch(() => {});
+                } else if (Object.keys(localPatch).length) {
+                    localPatch[keys.season] = latestNum;
+                }
+                if (Object.keys(localPatch).length) {
+                    await new Promise(r => chrome.storage.local.set(localPatch, () => r()));
                 }
                 const latestId = 's' + latestNum;
-                const seasonList = withData.map(sid => ({
+                const seasonList = withData.filter(sid => seasonNum(sid) <= Math.max(slotMax || latestNum, latestNum)).map(sid => ({
                     season: sid, score: slotMap[sid].score, peak: slotMap[sid].peak,
                     cnt: slotMap[sid].cnt, winRate: slotMap[sid].winRate,
                     stars: slotMap[sid].stars || 0, peakStars: slotMap[sid].peakStars || 0,
@@ -357,11 +513,22 @@ async function fetchPWStats(steamId, baseSeasons = PW_BASE_SEASONS, phase2Callba
                         row.season = hit ? hit.sid : (latestId || '');
                     }
                 }
+                let p2Name = resolvedName || (liveData.name && liveData.name !== '未知玩家' ? liveData.name : '');
+                let p2Avatar = resolvedAvatar || liveData.avatar || '';
+                if (!p2Name || !p2Avatar) {
+                    for (const sid of withData) {
+                        const si = slotMap[sid];
+                        if (!si) continue;
+                        if (!p2Name && si.name && si.name !== '未知玩家') p2Name = si.name;
+                        if (!p2Avatar && si.avatar) p2Avatar = si.avatar;
+                        if (p2Name && p2Avatar) break;
+                    }
+                }
                 addLog(`[PW] Phase2 ${steamId}: seasons=${seasonList.length} max=${maxScore}@${maxSeason} current=${latestId}`);
                 if (phase2Callback) phase2Callback({
                     steamId,
-                    name: liveData.name || '未知玩家',   
-                    avatar: liveData.avatar || '',
+                    name: p2Name || '未知玩家',   
+                    avatar: p2Avatar || '',
                     summary: liveData.summary || '',
                     seasonList, maxScore, maxSeason,
                     currentSeason: latestId,
@@ -382,25 +549,27 @@ async function fetchPWStats(steamId, baseSeasons = PW_BASE_SEASONS, phase2Callba
 
 const _pwBanInflight = new Map();
 
-async function fetchPWBanShared(steamId, cacheTTL = 5 * 60000) {
-    if (!steamId) return { error: 'NO_STEAMID' };
+function fetchPWBanShared(steamId, cacheTTL = 5 * 60000) {
+    if (!steamId) return Promise.resolve({ error: 'NO_STEAMID' });
+    
+    const inflight = _pwBanInflight.get(steamId);
+    if (inflight) return inflight;
     const cacheKey = CACHE_KEY_PREFIX + 'pwb_' + steamId;
 
     const op = (typeof cacheBeginOp === 'function') ? cacheBeginOp() : undefined;
-    try {
-        const e = await cacheGet(cacheKey);
-        if (e && e.data && e.data.success && Date.now() - e.ts < cacheTTL) return e.data;
-    } catch (e) {  }
-    const inflight = _pwBanInflight.get(steamId);
-    if (inflight) return inflight;
-    const p = fetchPWBanStatus(steamId).then(data => {
+    const p = (async () => {
+        try {
+            const e = await cacheGet(cacheKey);
+            if (e && e.data && e.data.success && Date.now() - e.ts < cacheTTL) return e.data;
+        } catch (e) {  }
+        const data = await fetchPWBanStatus(steamId);
         
         if (data && data.success) {
             if (typeof cacheSet === 'function') cacheSet(cacheKey, { data }, op !== undefined ? { epoch: op } : undefined);
             else storageSetCache({ [cacheKey]: { data, ts: Date.now() } });
         }
         return data;
-    }).finally(() => _pwBanInflight.delete(steamId));
+    })().finally(() => _pwBanInflight.delete(steamId));
     _pwBanInflight.set(steamId, p);
     return p;
 }
@@ -448,8 +617,16 @@ async function fetchPWBanStatus(steamId) {
 
 async function fetchPWSeasonData(steamId, seasonId) {
     if (!steamId || !seasonId) return { error: 'NO_PARAM' };
-    const r = await fetchPWSeason(steamId, seasonId, pwRequestHeaders());
-    if (r.error) return { error: r.error };
+    const headers = pwRequestHeaders();
+    try {
+        if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local && typeof chrome.storage.local.get === 'function') {
+            const l = await new Promise(r => chrome.storage.local.get({ sps_pw_token: '' }, ( d) => r(d || {})));
+            const pwTok = String(l && l.sps_pw_token || '').trim();
+            if (pwTok) { headers.token = pwTok; headers.accessToken = pwTok; }
+        }
+    } catch (e) {  }
+    const r = await fetchPWSeason(steamId, seasonId, headers);
+    if (r.error) return { error: r.error, statusCode: r.statusCode, errorMessage: r.errorMessage };
     const stats = normalizePWStats(r.json, seasonId);
     if (!stats) return { error: 'NO_DATA' };
     

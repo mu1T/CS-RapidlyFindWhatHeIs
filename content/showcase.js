@@ -384,20 +384,24 @@ ${fallbackMode ? '' : `
         });
 
         if (settings.sps_show_leetify !== false) {
-            safeSendMessage({
-                type: "FETCH_LEETIFY",
-                steamId: steamID,
-                apiKey: settings.sps_leetify_key
-            }, (response) => {
-                if (!container.isConnected) return;
-                if (response && response.success) {
-                    updateLeetifyUI(container, response.data, txt, steamID, settings);
-                    if (response.data && response.data.error) addDebugLog('leetify', `error=${response.data.error} steamid=${steamID}`);
-                } else {
-                    addDebugLog('leetify', `no response / success=false steamid=${steamID}`);
-                    updateLeetifyUI(container, { error: "UNKNOWN" }, txt, steamID, settings);
-                }
-            }, 20000);
+            const fetchAndRenderLeetify = () => {
+                safeSendMessage({
+                    type: "FETCH_LEETIFY",
+                    steamId: steamID,
+                    apiKey: settings.sps_leetify_key
+                }, (response) => {
+                    if (!container.isConnected) return;
+                    if (response && response.success) {
+                        updateLeetifyUI(container, response.data, txt, steamID, settings);
+                        if (response.data && response.data.error) addDebugLog('leetify', `error=${response.data.error} steamid=${steamID}`);
+                    } else {
+                        addDebugLog('leetify', `no response / success=false steamid=${steamID}`);
+                        updateLeetifyUI(container, { error: "UNKNOWN" }, txt, steamID, settings);
+                    }
+                }, 20000);
+            };
+            if (typeof spsRegisterLeetifyCard === 'function') spsRegisterLeetifyCard(steamID, fetchAndRenderLeetify);
+            fetchAndRenderLeetify();
         }
 
         if (settings.sps_show_csstats !== false) {

@@ -23,7 +23,10 @@ function embedDesiredRules(withTop) {
             type: 'modifyHeaders',
             responseHeaders: [
                 { header: 'x-frame-options', operation: 'remove' },
-                { header: 'content-security-policy', operation: 'remove' }
+                { header: 'content-security-policy', operation: 'remove' },
+                { header: 'cross-origin-resource-policy', operation: 'remove' },
+                { header: 'cross-origin-embedder-policy', operation: 'remove' },
+                { header: 'cross-origin-opener-policy', operation: 'remove' }
             ]
         },
         condition: {
@@ -40,7 +43,10 @@ function embedDesiredRules(withTop) {
             type: 'modifyHeaders',
             responseHeaders: [
                 { header: 'x-frame-options', operation: 'remove' },
-                { header: 'content-security-policy', operation: 'remove' }
+                { header: 'content-security-policy', operation: 'remove' },
+                { header: 'cross-origin-resource-policy', operation: 'remove' },
+                { header: 'cross-origin-embedder-policy', operation: 'remove' },
+                { header: 'cross-origin-opener-policy', operation: 'remove' }
             ]
         },
         condition: {
@@ -58,7 +64,10 @@ function embedDesiredRules(withTop) {
             type: 'modifyHeaders',
             responseHeaders: [
                 { header: 'x-frame-options', operation: 'remove' },
-                { header: 'content-security-policy', operation: 'remove' }
+                { header: 'content-security-policy', operation: 'remove' },
+                { header: 'cross-origin-resource-policy', operation: 'remove' },
+                { header: 'cross-origin-embedder-policy', operation: 'remove' },
+                { header: 'cross-origin-opener-policy', operation: 'remove' }
             ]
         },
         condition: {
@@ -75,7 +84,10 @@ function embedDesiredRules(withTop) {
                 type: 'modifyHeaders',
                 responseHeaders: [
                     { header: 'x-frame-options', operation: 'remove' },
-                    { header: 'content-security-policy', operation: 'remove' }
+                    { header: 'content-security-policy', operation: 'remove' },
+                    { header: 'cross-origin-resource-policy', operation: 'remove' },
+                    { header: 'cross-origin-embedder-policy', operation: 'remove' },
+                    { header: 'cross-origin-opener-policy', operation: 'remove' }
                 ]
             },
             condition: {
@@ -530,6 +542,8 @@ function embedLsRelease() {
     return Promise.all([
         embedSessionSet(EMBED_LS_CACHE_KEY, null),
         embedSessionSet(EMBED_LS_DONE_KEY, null),
+        embedSessionSet('spsEmbedLsSilentAt', 0),
+        embedSessionSet('spsEmbedLsSilentBusy', 0),
     ]).then(() => { });
 }
 
@@ -654,13 +668,151 @@ async function embedLsTake(r, src, reason) {
     return { ok: true, items: c.items, count: c.items.length, src, error: dropped ? 'DROPPED' : '' };
 }
 
+async function embedLsSilentDonor(reason) {
+    const tabsApi =  (typeof chrome === 'undefined' ? null : chrome.tabs);
+    const winApi =  (typeof chrome === 'undefined' ? null : chrome.windows);
+    const scApi =  (typeof chrome === 'undefined' ? null : chrome.scripting);
+    const canOpenTab = !!(tabsApi && typeof tabsApi.create === 'function');
+    const canOpenWin = !!(winApi && typeof winApi.create === 'function');
+    const canReadScript = !!(scApi && typeof scApi.executeScript === 'function');
+    const canReadMsg = !!(tabsApi && typeof tabsApi.sendMessage === 'function');
+    if ((!canOpenTab && !canOpenWin) || (!canReadScript && !canReadMsg)) return null;
+
+    const COOL_KEY = 'spsEmbedLsSilentAt';
+    const BUSY_KEY = 'spsEmbedLsSilentBusy';
+    const COOL_MS = 15000;
+    const OPEN_MS = 1000;
+    const now = Date.now();
+    try {
+        const prev = Number(await embedSessionGet(COOL_KEY)) || 0;
+        if (prev && now - prev < COOL_MS) {
+            addLog(`[Embed] leetify 静默供体 冷却中(${Math.round((COOL_MS - (now - prev)) / 1000)}s) 原因=${reason}`);
+            return null;
+        }
+        await embedSessionSet(BUSY_KEY, now);
+    } catch (e) {  }
+
+    const silentUrl = 'https://leetify.com/app';
+    let tid = 0;
+    let winId = 0;
+    try {
+        if (canOpenTab) {
+            const tab = await new Promise((resolve) => {
+                let settled = false;
+                const done = ( v) => { if (!settled) { settled = true; clearTimeout(t0); resolve(v); } };
+                const t0 = setTimeout(() => done(null), OPEN_MS);
+                try {
+                    tabsApi.create({ url: silentUrl, active: false }, ( t) => {
+                        if (chrome.runtime.lastError || !t || !t.id) { done(null); return; }
+                        done(t);
+                    });
+                } catch (e) { done(null); }
+            });
+            if (tab && tab.id) tid = Number(tab.id);
+        }
+        if (!tid && canOpenWin) {
+            const openWin = ( opts) => new Promise((resolve) => {
+                let settled = false;
+                const done = ( v) => { if (!settled) { settled = true; clearTimeout(t0); resolve(v); } };
+                const t0 = setTimeout(() => done(null), OPEN_MS);
+                try {
+                    winApi.create(opts, ( w) => {
+                        if (chrome.runtime.lastError || !w || !w.id) { done(null); return; }
+                        done(w);
+                    });
+                } catch (e) { done(null); }
+            });
+            let win = await openWin({ url: silentUrl, focused: false, type: 'popup', width: 400, height: 300 });
+            if (!win) win = await openWin({ url: silentUrl, focused: false });
+            if (win && win.id) {
+                winId = Number(win.id);
+                if (win.tabs && win.tabs[0] && win.tabs[0].id) {
+                    tid = Number(win.tabs[0].id);
+                } else if (tabsApi && typeof tabsApi.query === 'function') {
+                    const list = await new Promise((resolve) => {
+                        try {
+                            tabsApi.query({ windowId: winId }, ( ts) => {
+                                void chrome.runtime.lastError;
+                                resolve(Array.isArray(ts) ? ts : []);
+                            });
+                        } catch (e) { resolve([]); }
+                    });
+                    if (list[0] && list[0].id) tid = Number(list[0].id);
+                }
+            }
+        }
+        if (!tid) {
+            addLog(`[Embed] leetify 静默供体 开页失败(tab/win均不可用) 原因=${reason}`);
+            return null;
+        }
+        
+        await new Promise((resolve) => {
+            let done = false;
+            const finish = () => {
+                if (done) return;
+                done = true;
+                clearTimeout(wd);
+                try { if (tabsApi && tabsApi.onUpdated && tabsApi.onUpdated.removeListener) tabsApi.onUpdated.removeListener(onUpd); } catch (e) {  }
+                resolve(undefined);
+            };
+            const wd = setTimeout(finish, 4500);
+            const onUpd = ( id,  info) => {
+                if (id === tid && info && info.status === 'complete') finish();
+            };
+            try { if (tabsApi && tabsApi.onUpdated && tabsApi.onUpdated.addListener) tabsApi.onUpdated.addListener(onUpd); } catch (e) {  }
+            try {
+                if (tabsApi && typeof tabsApi.get === 'function') {
+                    tabsApi.get(tid, ( cur) => {
+                        void chrome.runtime.lastError;
+                        if (cur && cur.status === 'complete') finish();
+                    });
+                }
+            } catch (e) {  }
+        });
+        let raw = canReadScript ? await embedLsScriptRead(tid) : null;
+        if ((!raw || !raw.ok) && canReadMsg) raw = await embedLsAskDonor(tid);
+        const r = await embedLsTake(raw, (winId ? 'silentw' : 'silent') + tid, reason);
+        if (!r.ok) addLog(`[Embed] leetify 静默供体 采样空/失败(${r.error || 'UNKNOWN'}) 原因=${reason}`);
+        return r.ok ? r : null;
+    } finally {
+        try { await embedSessionSet(BUSY_KEY, 0); } catch (e) {  }
+        try { await embedSessionSet(COOL_KEY, Date.now()); } catch (e) {  }
+        if (winId && winApi && typeof winApi.remove === 'function') {
+            try { winApi.remove(winId, () => { void chrome.runtime.lastError; }); } catch (e) {  }
+        } else if (tid && tabsApi && typeof tabsApi.remove === 'function') {
+            try { tabsApi.remove(tid, () => { void chrome.runtime.lastError; }); } catch (e) {  }
+        }
+    }
+}
+
 async function embedLsPull(reason, force) {
     if (!force) {
         const hit = await embedLsCacheGet();
         if (hit) return { items: hit.items, count: hit.items.length, src: String(hit.src || 'cache'), error: '' };
+        
+        try {
+            const busyAt = Number(await embedSessionGet('spsEmbedLsSilentBusy')) || 0;
+            if (busyAt && Date.now() - busyAt < 8000) {
+                const deadline = Date.now() + 4500;
+                while (Date.now() < deadline) {
+                    await new Promise((r) => setTimeout(r, 200));
+                    const lateHit = await embedLsCacheGet();
+                    if (lateHit) return { items: lateHit.items, count: lateHit.items.length, src: String(lateHit.src || 'cache'), error: '' };
+                    const stillBusy = Number(await embedSessionGet('spsEmbedLsSilentBusy')) || 0;
+                    if (!stillBusy) break;
+                }
+            }
+        } catch (e) {  }
     }
     const ids = await embedLsDonorTabs();
-    if (!ids.length) return { items: [], count: 0, src: '', error: 'NO_DONOR_TAB' };
+    if (!ids.length) {
+        if (typeof embedLsSilentDonor === 'function') {
+            const silent = await embedLsSilentDonor(reason);
+            if (silent) return silent;
+        }
+        addLog(`[Embed] leetify 存储镜像 没取到 NO_DONOR_TAB 原因=${reason}`);
+        return { items: [], count: 0, src: '', error: 'NO_DONOR_TAB' };
+    }
     let lastErr = '';
 
     const keepErr = ( next) => {
@@ -1009,7 +1161,10 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
 
     if (request.type === 'EMBED_OPEN_TAB') {
         const u = String(request.url || '');
-        const reg = embedRegistrableDomain(embedHostOfUrl(u));
+        const host = embedHostOfUrl(u);
+        const reg = embedRegistrableDomain(host)
+            || (host === EMBED_STEAM_DOMAIN && /^https:\/\/(?:www\.)?steamcommunity\.com\/(?:openid|login)(?:\/|$)/i.test(u) ? host : '')
+            || (host === 'accounts.faceit.com' ? host : '');
         if (!/^https:\/\//i.test(u) || !reg) { sendResponse({ success: false, error: 'BAD_URL' }); return true; }
         let short = '';
         try { short = new URL(u).pathname.slice(0, 60); } catch (e) { short = ''; }
@@ -1247,7 +1402,8 @@ async function embedCookieInjectFor(reg, frameUrl, hosts) {
 
 const EMBED_WATCH_URLS = [
     ...EMBED_DOMAINS.map(d => `*://*.${d}/*`),
-    '*://challenges.cloudflare.com/*'
+    '*://challenges.cloudflare.com/*',
+    'https://steamcommunity.com/openid/*'
 ];
 
 function embedBroadcastToTabs(msg) {
@@ -1287,8 +1443,8 @@ function embedFrameLimits(headers) {
     return { xfo, fa: (csp.match(/frame-ancestors[^;]*/i) || [''])[0] };
 }
 
-function embedReportFrameFail(url, reason) {
-    embedBroadcastToTabs({ type: 'EMBED_FRAME_FAIL', url, reason });
+function embedReportFrameFail(url, reason, initiatorHost) {
+    embedBroadcastToTabs({ type: 'EMBED_FRAME_FAIL', url, reason, initiatorHost: initiatorHost || '' });
 }
 
 chrome.webRequest.onCompleted.addListener((details) => {
@@ -1307,6 +1463,9 @@ chrome.webRequest.onCompleted.addListener((details) => {
         let path = '';
         try { path = new URL(details.url).pathname.slice(0, 80); } catch (e) { path = ''; }
         addLog(`[Embed] 帧请求 ${reg} ${details.type} ${details.statusCode}${mit ? ' cf-mitigated=' + mit.value : ''}${details.fromCache ? ' (cache)' : ''} xfo=${lim.xfo || '-'} fa=${lim.fa || '-'} ${path}`);
+        if (details.type === 'sub_frame' && mit) {
+            embedBroadcastToTabs({ type: 'CF_CHALLENGE', url: details.url });
+        }
 
         if (details.type === 'sub_frame' && details.statusCode < 400 && (lim.xfo || lim.fa)) {
             embedReportFrameFail(details.url, lim.xfo
@@ -1436,6 +1595,21 @@ chrome.webRequest.onErrorOccurred.addListener((details) => {
     
     if (!reg && details.type === 'sub_frame' && embedHostOfUrl(details.url) === EMBED_CF_CHALLENGE_HOST) {
         addLog(`[Embed] CF 挑战页导航失败 ${details.error}`);
+        return;
+    }
+
+    if (!reg && details.type === 'sub_frame' && embedHostOfUrl(details.url) === EMBED_STEAM_DOMAIN) {
+        if (details.error === 'net::ERR_BLOCKED_BY_RESPONSE' || details.error === 'net::ERR_BLOCKED_BY_CSP') {
+            const initHost = embedHostOfUrl(details.initiator || '');
+            addLog(`[Embed] Steam OpenID 子帧被拒 (${details.error}) initiator=${initHost || '-'}，转顶层打开`);
+            embedReportFrameFail(details.url, 'Steam 登录页禁止在子帧内打开，已改为在顶层标签页打开', initHost);
+            embedAutoOpenOnce(details.url).then((ok) => {
+                if (!ok) return;
+                try {
+                    chrome.tabs.create({ url: details.url, active: true }, () => { void chrome.runtime.lastError; });
+                } catch (e) {  }
+            });
+        }
         return;
     }
     if (!reg) return;
